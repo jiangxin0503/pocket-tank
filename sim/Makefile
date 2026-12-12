@@ -1,13 +1,15 @@
 # pocket-tank PC simulator (SDL3)
 #
-# Builds for the host compiler's architecture (Apple Silicon on a current
-# Mac). SDL3 is found with pkg-config (macOS: `brew install sdl3 pkgconf`).
+# Builds for the host compiler's architecture. SDL3 is found with pkg-config;
+# if a system pkg-config is unavailable, the copy shipped by
+# install-sdl3-local.sh in ./local/bin is used instead (no Homebrew needed).
 # `make ARCH="-arch x86_64"` builds for Intel against an Intel SDL3.
 
 CC      := cc
 ARCH    ?=
-SDL_CFLAGS := $(shell pkg-config --cflags sdl3)
-SDL_LIBS   := $(shell pkg-config --libs sdl3)
+PKGCFG  ?= $(if $(wildcard $(CURDIR)/local/bin/pkg-config),$(CURDIR)/local/bin/pkg-config,pkg-config)
+SDL_CFLAGS := $(shell $(PKGCFG) --cflags sdl3)
+SDL_LIBS   := $(shell $(PKGCFG) --libs sdl3)
 
 # `make ROUND=1`: the round 466 px bowl (the Waveshare 1.75C's world) as
 # ./fishsim-round, built beside the rectangle's in build-round/.
@@ -42,9 +44,12 @@ ROUNDF  :=
 endif
 
 # Chinese UI: `make ZH=1` enables the runtime localization layer in i18n/.
+# PT_TOPUP_SAVE_SD mirrors the firmware default: on load, a save without the
+# one-time mark is topped up to 10000 (fish/progress untouched), so the local
+# sim behaves the same as the Chinese firmware you flash to the board.
 ZH_FLAGS :=
 ifdef ZH
-ZH_FLAGS := -DPT_ZH=1 -I../i18n
+ZH_FLAGS := -DPT_ZH=1 -DPT_TOPUP_SAVE_SD=10000 -I../i18n
 endif
 
 CFLAGS  := $(ROUNDF) $(EXTRA_CFLAGS) $(ZH_FLAGS) -O2 -std=c11 $(ARCH) -I. -I../common -I../common/llm -DSOUNDS_BIN='"../assets/sounds/sounds.bin"' -DPT_VERSION='"$(shell git describe --always --dirty --exclude='*' 2>/dev/null || echo sim)"' $(SDL_CFLAGS) \

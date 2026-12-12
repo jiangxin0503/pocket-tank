@@ -43,7 +43,10 @@ def glyph(ch, font):
         for x in range(W):
             if px[x, y] >= 96:
                 bits |= 1 << (W - 1 - x)
-        rows.append((bits >> 4) & 0xFF)  # 12 bits -> high byte
+        # 12 bits split into a high nibble (low 4 bits of byte 0) and a low byte.
+        # The renderer rebuilds with (byte0 << 8) | byte1 and reads the low 12 bits,
+        # so byte0 must carry only bit11..8 - NOT bit11..4 (that overlaps byte1).
+        rows.append((bits >> 8) & 0x0F)
         rows.append(bits & 0xFF)
     return rows
 
