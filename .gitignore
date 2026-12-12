@@ -39,3 +39,6 @@ tools/boards.local.sh
 sim/build-square/
 sim/fishsim-square
 sim/build-arm*/
+
+# VSCode 本地设置（插件自动生成，不入库）
+.vscode/
