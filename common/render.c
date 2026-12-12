@@ -12695,7 +12695,9 @@ static int text_w(const char *s, int scale) {
     while (*p) {
         uint32_t cp = zh_utf8_next(&p);
         if (cp >= 0x4E00 && cp <= 0x9FFF) {
-            w += zh_glyph_find(cp) ? (ZH_GLYPH_W + 1) * scale : 6 * scale;
+            /* Han glyphs are 12x12 drawn at 1px/dot (see draw_text), so their
+               advance is fixed, independent of the Latin `scale`. */
+            w += zh_glyph_find(cp) ? (ZH_GLYPH_W + 1) : 6 * scale;
         } else {
             char ch = (char)(cp & 0x7F);
             if (ch >= 'a' && ch <= 'z') ch -= 'a' - 'A';
@@ -12717,14 +12719,19 @@ static void draw_text(ctx_t *c, int x, int y, int scale, uint32_t rgb, const cha
         if (cp >= 0x4E00 && cp <= 0x9FFF) {
             const unsigned char *g = zh_glyph_find(cp);
             if (g) {
+                /* The UI's rows and boxes are laid out for the 5x7 Latin font.
+                   A 12x12 Han glyph blown up by `scale` (24px at scale 2) is
+                   nearly twice the Latin line height, so it collides with the
+                   row below. Draw Han at a fixed 1px per dot (12x12) instead:
+                   that closely matches the Latin cap height at the common
+                   scale=2 and keeps every string inside its original box. */
                 for (int r = 0; r < ZH_GLYPH_H; r++) {
                     uint32_t bits = ((uint32_t)g[r*2] << 8) | g[r*2+1];
                     for (int k = 0; k < ZH_GLYPH_W; k++)
                         if (bits & (1u << (ZH_GLYPH_W - 1 - k)))
-                            for (int yy = 0; yy < scale; yy++)
-                                span(c, cx + k*scale, cx + k*scale + scale - 1, y + r*scale + yy, &col, 255);
+                            span(c, cx + k, cx + k, y + r, &col, 255);
                 }
-                cx += (ZH_GLYPH_W + 1) * scale;
+                cx += ZH_GLYPH_W + 1;
             } else cx += 6 * scale;
         } else {
             char ch = (char)(cp & 0x7F);
