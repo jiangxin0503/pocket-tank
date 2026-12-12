@@ -32,6 +32,7 @@ layout change can't silently ship a stale offset.
     tools/make_installer.py                      # default build dir
     tools/make_installer.py --build-dir path     # another idf.py -B dir
     tools/make_installer.py --version 1.2.0      # instead of git describe
+    tools/make_installer.py --lang zh            # Chinese page (installer/index.zh.html)
     tools/make_installer.py --build-dir B18 --board-build BROUND --board-build BWATCH   # all three boards
 
 Each build's board is read from its app image's marker (tools/pt_boards.py),
@@ -234,6 +235,9 @@ def main():
                          "for a page hosted somewhere else")
     ap.add_argument("--board-build", action="append", default=[],
                     help="another board's idf.py -B dir (repeat per board); its board comes from its image")
+    ap.add_argument("--lang", choices=["en", "zh"], default="en",
+                    help="page language: zh uses installer/index.zh.html (the localized template); "
+                         "en (default) uses installer/index.html. Both are templates filled at build time.")
     a = ap.parse_args()
 
     def build_parts(build_dir):
@@ -341,7 +345,8 @@ def main():
         "<IfModule mod_headers>\n<FilesMatch \"\\.html$\">\n"
         "Header set Cache-Control \"no-cache, must-revalidate\"\n</FilesMatch>\n</IfModule>\n")
 
-    page = open(os.path.join(ROOT, "installer", "index.html")).read()
+    page_name = "index.zh.html" if a.lang == "zh" else "index.html"
+    page = open(os.path.join(ROOT, "installer", page_name), encoding="utf-8").read()
     page = page.replace("{{VERSION}}", version).replace("{{DATE}}", date)
     page = page.replace("{{TOTAL_MB}}", f"{total / 1e6:.1f}")
     page = page.replace("{{VENDOR}}", vendor)
@@ -352,7 +357,7 @@ def main():
     open(os.path.join(out, ".nojekyll"), "w").close()   # GitHub Pages: serve the folder as-is
 
     print(f"installer -> {out}  (version {version}, {date}; manifest {a.manifest_url}; "
-          f"never_erase patch in {vendor}/{dialog})")
+          f"page {page_name}; never_erase patch in {vendor}/{dialog})")
     for b in order:
         print(f"  {b} ({'manifest' if b == 'amoled18' else 'manifest-' + b}.json):")
         for off, pub, src in board_files[b]:

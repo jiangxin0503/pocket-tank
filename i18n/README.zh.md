@@ -87,12 +87,15 @@ esptool.py --chip esp32s3 -p /dev/cu.usbmodem* write_flash 0x290000 ../model/out
 
 ### 安装器网页
 
-`installer/index.zh.html` 是中文版安装页。上游 `make_installer.py` 生成安装器时会处理 `index.html`；要用中文版，把 `index.zh.html` 作为模板源（或将其内容替换进生成流程的模板）即可。可直接用浏览器打开对比：
+`installer/index.zh.html` 是中文版安装页的**模板**。`make_installer.py` 已支持 `--lang zh`，生成时选用该模板并填充 `{{VERSION}}`、`{{BOARDS}}` 等占位符：
 
 ```bash
-python3 -m http.server 8000 -d installer
-# 打开 http://localhost:8000/index.zh.html
+tools/make_installer.py --lang zh
+python3 -m http.server -d installer/dist 8765
+# 打开 http://localhost:8765/  （这是填充后的 dist/index.html）
 ```
+
+> 不要直接用浏览器打开 `installer/index.zh.html` 模板本身：里面的 `{{BOARDS}}` 未替换，JS 会报语法错误，按钮点不动；`file://` 也不是 Web Serial 需要的安全上下文。必须先经 `make_installer.py --lang zh` 生成 `dist/index.html`。
 
 ## 修改翻译
 

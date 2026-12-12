@@ -2,6 +2,7 @@
 """Build a Chinese copy of installer/index.html without touching the original.
 Translates only visible text nodes; keeps {{TEMPLATES}}, tags, CSS and JS intact.
 """
+import re
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -76,6 +77,7 @@ REPL = [
     ("The app, the 7.5 MB AI model, and two small startup files. Your tank's save sits in a separate spot the installer never touches. Only the erase button clears it.",
      "应用、7.5 MB 的 AI 模型，以及两个小的启动文件。你的鱼缸存档存放在安装器绝不会触及的独立区域，只有「清空」按钮才会清除它。"),
     ("<p>Everything runs on the board. Nothing is sent anywhere.</p>", "<p>一切都在开发板上运行，不会向任何地方发送数据。</p>"),
+    (">Source on GitHub</a>", ">GitHub 源码</a>"),
 ]
 
 
@@ -88,8 +90,11 @@ def main():
             hits += 1
         else:
             print("MISS:", en[:60])
-    # mark language
-    html = html.replace("<html", '<html lang="zh-CN"', 1) if "<html" in html and "lang=" not in html.split(">")[0] else html
+    # mark language: replace the source lang instead of adding a second attribute
+    # (the source is <html lang="en">; a naive insert produced <html lang="zh-CN" lang="en">)
+    html = re.sub(r'(<html[^>]*?\blang=)["\'][^"\']*["\']', r'\1"zh-CN"', html, count=1)
+    if re.search(r'<html(?![^>]*\blang=)', html):
+        html = html.replace("<html", '<html lang="zh-CN"', 1)
     DST.write_text(html, encoding="utf-8")
     print(f"translated {hits}/{len(REPL)} blocks -> {DST}")
 

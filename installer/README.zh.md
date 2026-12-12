@@ -2,17 +2,21 @@
 
 插上开发板，打开网页，点 Install：这就是 ESPHome 和 Home Assistant 用的「从浏览器烧录」流程（[ESP Web Tools](https://esphome.github.io/esp-web-tools/)，Apache-2.0，已内置在 `vendor/`）。桌面端需用 Chrome 或 Edge——它依赖 Web Serial，Safari 和 Firefox 没有这个能力。
 
-> 中文页面在 [`index.zh.html`](index.zh.html)。本分支的汉化层不改变烧录流程，只把页面文字译成中文。
+> 中文页面由 [`index.zh.html`](index.zh.html) 模板生成。本分支的汉化层不改变烧录流程，只把页面文字译成中文。
 
 ## 构建上传文件夹
 
 ```
 idf.py -B ~/.cache/pocket-tank/fw-build build     # 在 firmware/ 下（或任意 -B 目录）
-tools/make_installer.py                            # -> installer/dist/
+tools/make_installer.py --lang zh                  # -> installer/dist/index.html（中文页面）
 python3 -m http.server -d installer/dist 8765      # 本地检查 http://localhost:8765
 ```
 
-页面沿用 stratobuilds.com 的设计（`#f8f8f8` 背景、白色 / `#222` / 淡紫色 10px 圆角卡片、Google Fonts 的 Inter Tight 和 Roboto Mono、红色按钮）。只改页面时，重新上传 `index.html` 就够了——二进制文件和 `vendor/` 不受影响。
+不带 `--lang zh` 时生成的是原版英文页面（`index.html` 模板）。两个 HTML 都是**模板**，含 `{{VERSION}}`、`{{BOARDS}}` 等占位符，必须由 `make_installer.py` 填充后才能用。
+
+> **为什么直接双击 `index.zh.html` 按钮没反应？** 因为模板里的 `{{BOARDS}}` 没有被替换，浏览器执行到 `const BOARDS = {{BOARDS}};` 会直接报语法错误，整段脚本失效，按钮自然点不动；而且 `file://` 不是安全上下文，Web Serial 本就不能用。一定要用上面的命令生成 `dist/index.html`，再通过 `localhost` 或 HTTPS 打开。
+
+页面沿用 stratobuilds.com 的设计（`#f8f8f8` 背景、白色 / `#222` / 淡紫色 10px 圆角卡片、Google Fonts 的 Inter Tight 和 Roboto Mono、红色按钮）。只改页面时，重新运行 `make_installer.py --lang zh` 生成 `dist/index.html` 再上传即可——二进制文件和 `vendor/` 不受影响。
 
 `installer/dist/` 就是全部内容：`index.html`、`manifest.json`、`manifest-erase.json`、`firmware/*.bin`（bootloader、分区表、app、模型）和 `vendor/`。manifest 里的偏移来自构建的 `flasher_args.json` 和 `firmware/partitions.csv`，页面会带上 git 版本号。该目录已被 gitignore：每次发版都要重新构建。
 
