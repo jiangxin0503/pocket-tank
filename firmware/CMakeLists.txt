@@ -85,6 +85,15 @@ if(PT_ZH)
     idf_build_set_property(COMPILE_OPTIONS "-I${CMAKE_CURRENT_LIST_DIR}/../i18n" APPEND)
     message(STATUS "pocket-tank: Chinese UI enabled (PT_ZH=1)")
 endif()
+
+# ---- zh-cn: one-time wallet top-up for existing saves ----
+# Gives an already-running tank a single top-up to 10000 sand dollars on the
+# next boot (fish, unlocks and progress untouched). Marked in the save so it
+# happens exactly once. Default ON on this localization branch; set
+# -DPT_TOPUP_SAVE_SD=0 to disable, or a different number to change the target.
+set(PT_TOPUP_SAVE_SD "10000" CACHE STRING "One-time wallet top-up for existing saves (0 = off)")
+idf_build_set_property(COMPILE_DEFINITIONS "PT_TOPUP_SAVE_SD=${PT_TOPUP_SAVE_SD}" APPEND)
+message(STATUS "pocket-tank: existing-save wallet top-up = ${PT_TOPUP_SAVE_SD} (0 = off)")
 # THE RADIO'S ROOM (0.4.3, Strato 11-23: the big screens ship with the tank link): the hosted stack and the Wi-Fi it
 # rides on are compiled for size in the radio image only - the tank's own code keeps -O2 (CONFIG_COMPILER_OPTIMIZATION_PERF),
 # and every other image, the plain P4's too, is built as it was. Without this the radio image was 0x281000 B, 4 KB past

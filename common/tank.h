@@ -772,6 +772,24 @@ typedef struct tank {
 #define PT_START_SD 10000
 #endif
 
+    /* ---- zh-cn build option: one-time wallet top-up for EXISTING saves ----
+     * PT_START_SD only seeds genuinely new tanks. Keepers who already have a
+     * running tank (fish, unlocks, progress) keep their old wallet, and thus
+     * never see the new starting balance. Define PT_TOPUP_SAVE_SD to a value
+     * to give such existing saves ONE top-up, on the first boot of the build
+     * that has it enabled: if the loaded save is below the target, its wallet
+     * is raised to the target and a mark is written into the save in the very
+     * same atomic write, so it never fires twice and never doubles on a power
+     * cut. Everything else in the save is untouched.
+     *
+     * Default 0 = disabled (upstream behaviour; the sim's selftests rely on
+     * exact balances and are not disturbed). Enable for the firmware build
+     * with -DPT_TOPUP_SAVE_SD=10000 (or any target). Once applied the mark
+     * persists: removing the macro later never takes the coins back. */
+#ifndef PT_TOPUP_SAVE_SD
+#define PT_TOPUP_SAVE_SD 0
+#endif
+
     /* sand dollars (progression.c owns the economy; tank.c reads the unlocks):
      * the balance, the lifetime total, what the shop has sold (SD_ITEM_*),
      * and the ledger that keeps an award from paying twice - per fish (bits

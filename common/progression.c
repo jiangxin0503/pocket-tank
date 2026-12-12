@@ -19,6 +19,17 @@
 #include <stdlib.h>
 
 #define SAVE_MAGIC 0x50544b32u   /* "PTK2" (PTK1 saves are 4-fish, pre-population: start fresh) */
+
+/* zh-cn one-time wallet top-up (PT_TOPUP_SAVE_SD, defined in tank.h; 0 = off):
+ * a mark in the save's reserved octopus-mound bytes (offset 2304, 4 bytes)
+ * records that an EXISTING save has already received its top-up. Coins and
+ * mark are written in the SAME save_t, so a power cut can never leave one
+ * without the other - no double credit, no lost credit. */
+#if PT_TOPUP_SAVE_SD > 0
+#define ZH_TOPUP_MARK 0x5a685464u   /* "zhtD" - deliberately not a plausible mound value */
+static bool s_zh_topup_pending;      /* a save was topped up this boot; persist its mark on the next write */
+#endif
+
 #define RAVENOUS_GIVE_UP_S 150.0f  /* begging window before the fish give up */
 /* AUTO FEED off (0.3.2): nobody dies, but a fish left starving (hunger at
  * STARVE_HUNGER or worse) in a lit, awake tank for longer than the grace
@@ -2527,6 +2538,9 @@ void progression_fresh(tank_t *t) {
     s_newborn = -1; s_newborn_qn = 0;
     s_sd_pending = 0;                         /* a fresh ledger (tank_init zeroed the tank's) */
     t->sd_balance = PT_START_SD;              /* zh-cn build option: a new tank starts with a full wallet (a loaded save / a reset's carry overwrite this later) */
+#if PT_TOPUP_SAVE_SD > 0
+    s_zh_topup_pending = true;               /* mark a new tank as top-up-done too, so spending later and rebooting never re-credits it */
+#endif
     s_sale_need = 0; s_sold_before_035 = false;
     s_fry_seed = 0; s_fry_age = 0; s_fry_sold = 0;
     s_booted = true;
@@ -2909,6 +2923,21 @@ static bool load_save(tank_t *t, int64_t *saved_unix) {
     t->trims = sv.trims; t->cells_cleaned = sv.cells_cleaned;
     /* the sand dollar tail (zeros for an older save: the ledger back-pays) */
     t->sd_balance = sv.sd_balance; t->sd_earned = sv.sd_earned; t->sd_unlocks = sv.sd_unlocks & (SD_ITEM_ALL_BITS | SD_BG_BITS | SD_ITEM_BREED | SD_ITEM_LAB);   /* (the backgrounds' bits, 0.4.1; SELECTIVE BREEDING, 0.4.2; THE FISH LAB, 0.4.3) */
+#if PT_TOPUP_SAVE_SD > 0
+    /* zh-cn: one-time top-up of an EXISTING save. A save that already carries
+     * the mark has been through this before - never touch it again. Otherwise
+     * raise the wallet to the target (only if it is below), flag the mark to be
+     * written with the very next save, and leave every other field alone. */
+    {
+        uint32_t zh_mark = 0;
+        memcpy(&zh_mark, sv.rsv_oc_mound, sizeof zh_mark);
+        if (zh_mark != ZH_TOPUP_MARK && t->sd_balance < PT_TOPUP_SAVE_SD) {
+            t->sd_balance = PT_TOPUP_SAVE_SD;
+            s_zh_topup_pending = true;
+            mark_dirty();                 /* ensure the topped-up wallet + its mark reach flash */
+        }
+    }
+#endif
     if (sv.oc_owned == 1) t->sd_unlocks |= SD_ITEM_OCTOPUS;   /* (THE OCTOPUS, 0.4.3: owned by its own byte too - a rollback's save dropped its bit, not its bytes) */
     if (tree_had(sv.tree_has)) {                   /* (THE FESTIVE TREE, 0.4.4: likewise - and its shelf and its lock, which a rollback's masks dropped too) */
         t->sd_unlocks |= SD_ITEM_TREE;
@@ -3545,6 +3574,14 @@ static bool save_tank(tank_t *t) {
     memcpy(sv.algae, t->algae, ALGAE_CELLS);
     sv.trims = t->trims; sv.cells_cleaned = t->cells_cleaned;
     sv.sd_balance = t->sd_balance; sv.sd_earned = t->sd_earned; sv.sd_unlocks = t->sd_unlocks; sv.sd_shelved = t->sd_shelved; sv.sd_locked = t->sd_locked;
+#if PT_TOPUP_SAVE_SD > 0
+    /* zh-cn: write the top-up mark in this SAME save as the balance - atomic
+     * with the coins. rsv_oc_mound is a reserved, never-read 4-byte field. */
+    {
+        uint32_t zh_mark = ZH_TOPUP_MARK;
+        memcpy(sv.rsv_oc_mound, &zh_mark, sizeof zh_mark);
+    }
+#endif
     for (int i = 0; i < N_FISH_MAX; i++) SVF(sv, sd_paid_fish, i) = t->sd_paid_fish[i];
     sv.sd_colonies_paid = t->sd_colonies_paid; sv.sd_inches_paid = t->sd_inches_paid; sv.sd_receipts = t->sd_receipts;
     for (int k = 0; k < 3; k++) sv.shelf_mark[k] = s_mark[k];
@@ -3651,6 +3688,9 @@ static bool save_tank(tank_t *t) {
     }
     s_since_save = 0; s_dirty = false; s_dirty_since = 0;
     s_owed_flash = owes;                          /* (OWED CARDS: the flash owes cards) */
+#if PT_TOPUP_SAVE_SD > 0
+    s_zh_topup_pending = false;                  /* the mark is now in flash with the balance */
+#endif
     gift_settle(t);
     bowl_settle(t);
     return true;
