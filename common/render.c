@@ -12720,11 +12720,11 @@ static void draw_text(ctx_t *c, int x, int y, int scale, uint32_t rgb, const cha
             const unsigned char *g = zh_glyph_find(cp);
             if (g) {
                 /* The UI's rows and boxes are laid out for the 5x7 Latin font.
-                   A 12x12 Han glyph blown up by `scale` (24px at scale 2) is
-                   nearly twice the Latin line height, so it collides with the
-                   row below. Draw Han at a fixed 1px per dot (12x12) instead:
-                   that closely matches the Latin cap height at the common
-                   scale=2 and keeps every string inside its original box. */
+                   A Han glyph blown up by `scale` would be nearly twice the
+                   Latin line height and collide with the row below. Draw Han
+                   at a fixed 1px per dot instead: the 16x16 cell renders a
+                   complete, legible glyph close to the Latin cap height at
+                   the common scale=2, so every string stays in its box. */
                 for (int r = 0; r < ZH_GLYPH_H; r++) {
                     uint32_t bits = ((uint32_t)g[r*2] << 8) | g[r*2+1];
                     for (int k = 0; k < ZH_GLYPH_W; k++)

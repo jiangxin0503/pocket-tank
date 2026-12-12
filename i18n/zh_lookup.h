@@ -11,7 +11,7 @@
 
 /* Binary search over the sorted English->Chinese table. Returns the original
  * pointer when not found, so callers render English unchanged. */
-static const char *zh_lookup(const char *s) {
+static const char *zh_table_find(const char *s) {
     if (!s) return s;
     int lo = 0, hi = ZH_TABLE_N - 1;
     while (lo <= hi) {
@@ -20,7 +20,63 @@ static const char *zh_lookup(const char *s) {
         if (c == 0) return zh_table[mid].zh;
         if (c < 0) hi = mid - 1; else lo = mid + 1;
     }
-    return s;
+    return 0;
+}
+
+/* Many UI strings are built with snprintf, e.g. "%d OF %d SO FAR" becomes
+ * "1 OF 12 SO FAR". Those never match the table literally. Normalize every
+ * decimal run to '#', look up the template, then substitute the numbers back
+ * into the Chinese string ("目前 1/12"). Result lives in a static buffer:
+ * draw_text()/text_w() consume it immediately and never nest a second lookup.
+ * Returns the original pointer when there is no match (English unchanged). */
+static const char *zh_lookup(const char *s) {
+    if (!s) return s;
+    const char *hit = zh_table_find(s);
+    if (hit) return hit;
+
+    char key[128];
+    const char *nums[8];
+    int nnum = 0, klen = 0;
+    const char *p = s;
+    while (*p && klen < (int)sizeof(key) - 4) {
+        if (*p >= '0' && *p <= '9') {
+            const char *start = p;
+            while (*p >= '0' && *p <= '9') p++;
+            if (nnum < 8) nums[nnum++] = start;
+            key[klen++] = '#';  /* whole decimal run collapses to one '#' */
+        } else {
+            key[klen++] = *p++;
+        }
+    }
+    key[klen] = 0;
+    if (nnum == 0) return s;
+
+    const char *tpl = zh_table_find(key);
+    if (!tpl) return s;
+
+    /* number spans, in order, with their lengths */
+    int lens[8];
+    const char *q = s;
+    for (int i = 0; i < nnum; i++) {
+        while (*q && !(*q >= '0' && *q <= '9')) q++;
+        const char *st = q;
+        while (*q >= '0' && *q <= '9') q++;
+        lens[i] = (int)(q - st);
+    }
+
+    static char out[256];
+    int o = 0, ni = 0;
+    for (const char *t = tpl; *t && o < (int)sizeof(out) - 1; t++) {
+        if (*t == '#' && ni < nnum) {
+            for (int j = 0; j < lens[ni] && o < (int)sizeof(out) - 1; j++)
+                out[o++] = nums[ni][j];
+            ni++;
+        } else {
+            out[o++] = *t;
+        }
+    }
+    out[o] = 0;
+    return out;
 }
 
 /* Decode one UTF-8 codepoint at *p, advance *p. 0 on invalid byte. */
