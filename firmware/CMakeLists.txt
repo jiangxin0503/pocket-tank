@@ -75,6 +75,16 @@ if(IDF_TARGET STREQUAL "esp32s3")
     endif()
 endif()
 project(pocket_tank)
+
+# ---- Chinese UI (localization) ----
+# Enable with: cmake -DPT_ZH=1 ..  (or idf.py -DPT_ZH=1 build)
+# Adds runtime translation at the render boundary; English remains the default.
+option(PT_ZH "Enable Chinese (Simplified) UI localization" OFF)
+if(PT_ZH)
+    idf_build_set_property(COMPILE_DEFINITIONS "PT_ZH=1" APPEND)
+    idf_build_set_property(COMPILE_OPTIONS "-I${CMAKE_CURRENT_LIST_DIR}/../i18n" APPEND)
+    message(STATUS "pocket-tank: Chinese UI enabled (PT_ZH=1)")
+endif()
 # THE RADIO'S ROOM (0.4.3, Strato 11-23: the big screens ship with the tank link): the hosted stack and the Wi-Fi it
 # rides on are compiled for size in the radio image only - the tank's own code keeps -O2 (CONFIG_COMPILER_OPTIMIZATION_PERF),
 # and every other image, the plain P4's too, is built as it was. Without this the radio image was 0x281000 B, 4 KB past

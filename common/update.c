@@ -9,6 +9,9 @@
 #include "wifi_nets.h"
 #include <stdio.h>
 #include <string.h>
+#ifdef PT_ZH
+#include "zh_lookup.h"
+#endif
 
 /* the setup's palette (setup.c), so the pages read as one family */
 #define C_INK    0x031015
@@ -135,8 +138,20 @@ static const uint8_t ASCII5X7[95][7] = {
     { 0x08, 0x04, 0x04, 0x02, 0x04, 0x04, 0x08 }, /* } */
     { 0x00, 0x00, 0x08, 0x15, 0x02, 0x00, 0x00 }, /* ~ */
 };
-int update_text_w(const char *s, int scale) { int n = (int)strlen(s); return n ? n * 6 * scale - scale : 0; }
+int update_text_w(const char *s, int scale) {
+#ifdef PT_ZH
+    /* UI labels in the dictionary draw through render_text (which localizes);
+     * user input (SSID/password) is absent from the table and keeps its metric. */
+    const char *tr = zh_lookup(s);
+    if (tr != s) return render_text_w(tr, scale);
+#endif
+    int n = (int)strlen(s); return n ? n * 6 * scale - scale : 0;
+}
 void update_text(uint16_t *fb, int stride, int x, int y, int scale, uint32_t rgb, const char *s) {
+#ifdef PT_ZH
+    const char *tr = zh_lookup(s);
+    if (tr != s) { render_text(fb, stride, x, y, scale, rgb, tr); return; }
+#endif
     for (; *s; s++, x += 6 * scale) {
         unsigned char ch = (unsigned char)*s;
         if (ch < 32 || ch > 126) ch = '?';

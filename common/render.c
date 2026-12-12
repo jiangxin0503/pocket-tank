@@ -12678,8 +12678,78 @@ static const uint8_t *glyph(char ch) {
     const char *p = ch ? strchr(FONT_CHARS, ch) : NULL;
     return p ? FONT5X7[p - FONT_CHARS] : NULL;
 }
-static int text_w(const char *s, int scale) { int n = (int)strlen(s); return n ? n * 6 * scale - scale : 0; }
+/* ---- Chinese localization (PT_ZH) ----
+ * Runtime translation at the render boundary: no string literals or layout
+ * code in the rest of the project change. zh_lookup() maps an English UI
+ * literal to Chinese via a generated table; UTF-8 codepoints use a compact
+ * 12x12 dot font. English, numbers and Wi-Fi names render exactly as before.
+ * Width and drawing share the same glyph metrics so centred layout still fits. */
+#ifdef PT_ZH
+#include "zh_i18n.h"
+#endif
+
+static int text_w(const char *s, int scale) {
+#ifdef PT_ZH
+    s = zh_lookup(s);
+    const char *p = s; int w = 0;
+    while (*p) {
+        uint32_t cp = zh_utf8_next(&p);
+        if (cp >= 0x4E00 && cp <= 0x9FFF) {
+            w += zh_glyph_find(cp) ? (ZH_GLYPH_W + 1) * scale : 6 * scale;
+        } else {
+            char ch = (char)(cp & 0x7F);
+            if (ch >= 'a' && ch <= 'z') ch -= 'a' - 'A';
+            w += 6 * scale;
+        }
+    }
+    return w ? w - scale : 0;
+#else
+    int n = (int)strlen(s); return n ? n * 6 * scale - scale : 0;
+#endif
+}
 static void draw_text(ctx_t *c, int x, int y, int scale, uint32_t rgb, const char *s) {
+#ifdef PT_ZH
+    s = zh_lookup(s);
+    src_t col = src_color(rgb, c->dim);
+    const char *p = s; int cx = x;
+    while (*p) {
+        uint32_t cp = zh_utf8_next(&p);
+        if (cp >= 0x4E00 && cp <= 0x9FFF) {
+            const unsigned char *g = zh_glyph_find(cp);
+            if (g) {
+                for (int r = 0; r < ZH_GLYPH_H; r++) {
+                    uint32_t bits = ((uint32_t)g[r*2] << 8) | g[r*2+1];
+                    for (int k = 0; k < ZH_GLYPH_W; k++)
+                        if (bits & (1u << (ZH_GLYPH_W - 1 - k)))
+                            for (int yy = 0; yy < scale; yy++)
+                                span(c, cx + k*scale, cx + k*scale + scale - 1, y + r*scale + yy, &col, 255);
+                }
+                cx += (ZH_GLYPH_W + 1) * scale;
+            } else cx += 6 * scale;
+        } else {
+            char ch = (char)(cp & 0x7F);
+            const uint8_t *g = glyph(ch);
+            if (g) {
+                for (int r = 0; r < 7; r++)
+#ifdef TANK_P4
+                    for (int k = 0; k < 5; ) {
+                        if (!(g[r] & (0x10 >> k))) { k++; continue; }
+                        int k1 = k; while (k1 + 1 < 5 && (g[r] & (0x10 >> (k1 + 1)))) k1++;
+                        for (int yy = 0; yy < scale; yy++)
+                            span(c, cx + k*scale, cx + k1*scale + scale - 1, y + r*scale + yy, &col, 255);
+                        k = k1 + 1;
+                    }
+#else
+                    for (int k = 0; k < 5; k++)
+                        if (g[r] & (0x10 >> k))
+                            for (int yy = 0; yy < scale; yy++)
+                                span(c, cx + k*scale, cx + k*scale + scale - 1, y + r*scale + yy, &col, 255);
+#endif
+            }
+            cx += 6 * scale;
+        }
+    }
+#else
     src_t col = src_color(rgb, c->dim);
     for (; *s; s++, x += 6 * scale) {
         const uint8_t *g = glyph(*s);
@@ -12702,6 +12772,7 @@ static void draw_text(ctx_t *c, int x, int y, int scale, uint32_t rgb, const cha
                         span(c, x + k * scale, x + k * scale + scale - 1, y + r * scale + yy, &col, 255);
 #endif
     }
+#endif /* PT_ZH */
 }
 
 /* A STAMP (0.4.2, Strato 11-08: a starter fish's FAMILY page, "something more fun"): one or two lines of the pixel font in

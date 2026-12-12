@@ -41,7 +41,13 @@ OUT     := fishsim
 ROUNDF  :=
 endif
 
-CFLAGS  := $(ROUNDF) $(EXTRA_CFLAGS) -O2 -std=c11 $(ARCH) -I. -I../common -I../common/llm -DSOUNDS_BIN='"../assets/sounds/sounds.bin"' -DPT_VERSION='"$(shell git describe --always --dirty --exclude='*' 2>/dev/null || echo sim)"' $(SDL_CFLAGS) \
+# Chinese UI: `make ZH=1` enables the runtime localization layer in i18n/.
+ZH_FLAGS :=
+ifdef ZH
+ZH_FLAGS := -DPT_ZH=1 -I../i18n
+endif
+
+CFLAGS  := $(ROUNDF) $(EXTRA_CFLAGS) $(ZH_FLAGS) -O2 -std=c11 $(ARCH) -I. -I../common -I../common/llm -DSOUNDS_BIN='"../assets/sounds/sounds.bin"' -DPT_VERSION='"$(shell git describe --always --dirty --exclude='*' 2>/dev/null || echo sim)"' $(SDL_CFLAGS) \
            -Wall -Wextra -Wno-unused-parameter -MMD -MP
 LDFLAGS := $(ARCH) $(SDL_LIBS) -lm
 
