@@ -761,6 +761,17 @@ typedef struct tank {
      * PX_PER_CM to the centimeter. Both saved. */
     int32_t  algae_colonies;
     float    trim_px;
+    /* ---- zh-cn build option: a new tank's starting sand dollars ----
+     * Upstream starts every fresh tank at 0 and makes the keeper earn the
+     * shop's currency. This localization branch seeds the wallet so every
+     * shop item can be tried immediately. Override at build time with
+     * -DPT_START_SD=<n> (PT_START_SD=0 restores the upstream behaviour).
+     * Only applied in progression_fresh(), i.e. a genuinely new tank;
+     * a loaded save and a reset's carried wallet are never touched. */
+#ifndef PT_START_SD
+#define PT_START_SD 10000
+#endif
+
     /* sand dollars (progression.c owns the economy; tank.c reads the unlocks):
      * the balance, the lifetime total, what the shop has sold (SD_ITEM_*),
      * and the ledger that keeps an award from paying twice - per fish (bits

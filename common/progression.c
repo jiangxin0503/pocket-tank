@@ -2526,6 +2526,7 @@ void progression_fresh(tank_t *t) {
     s_setup_pending = !s_jelly;      /* a new tank: welcome, names, colours (a jelly tank: none) */
     s_newborn = -1; s_newborn_qn = 0;
     s_sd_pending = 0;                         /* a fresh ledger (tank_init zeroed the tank's) */
+    t->sd_balance = PT_START_SD;              /* zh-cn build option: a new tank starts with a full wallet (a loaded save / a reset's carry overwrite this later) */
     s_sale_need = 0; s_sold_before_035 = false;
     s_fry_seed = 0; s_fry_age = 0; s_fry_sold = 0;
     s_booted = true;

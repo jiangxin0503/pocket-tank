@@ -106,6 +106,16 @@ python3 -m http.server 8000 -d installer
    脚本会重新生成查找表和字模，检查所有译文的汉字都有字模，并分别用 `PT_ZH=1` 和默认模式编译 `render.c` / `update.c`。
 3. 如果新增了汉字，`fontgen.py` 会自动把它加入字模表。
 
+## 其它本地化改动：初始金币
+
+新鱼缸的初始金币（sand dollars）从上游的 0 改为 **10000**，方便直接体验商店里的所有装饰和升级。
+
+- 实现：`common/tank.h` 的 `PT_START_SD` 宏（默认 10000）+ `common/progression.c` 的 `progression_fresh()` 里赋值；`sim/selftest_full_reset.c` 的断言同步用该宏。
+- 只影响**全新鱼缸**。已有存档按自身值加载，不受影响；"重置此缸"按设计保留旧钱包，也不受影响。
+- 想改数值：编辑 `common/tank.h` 里的 `#define PT_START_SD 10000`；或构建时用 `-DPT_START_SD=20000` 覆盖（模拟器 `make ZH=1 EXTRA_CFLAGS=-DPT_START_SD=20000`）。
+- 想恢复上游行为：`-DPT_START_SD=0`。
+- `sd_earned`（累计赚取）仍从 0 计，赠送的金币不算"赚取"，统计和自检语义不变。
+
 ## 已知限制
 
 - **字模是 12×12 点阵**：在 3x 缩放下清晰可读（见 `preview.png`），但比英文 5×7 字体更占宽；极个别长文案在小屏上的换行位置可能与英文版略有不同。

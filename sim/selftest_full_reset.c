@@ -181,7 +181,7 @@ static bool is_old(void) {
         && T.sd_receipts == RCPT0 && shelf_book_count() >= 1 && has_wifi() && has_rescue() && !progression_setup_pending();
 }
 static const char *new_wrong(bool wifi_gone) {        /* NULL = the board is a new one */
-    if (T.sd_balance != 0) return "sand dollars left";
+    if (T.sd_balance != PT_START_SD) return "sand dollars left";
     if (T.sd_earned != 0) return "sand dollars earned left";
     if (T.sd_unlocks != 0 || T.sd_shelved != 0 || T.bg_now != 0) return "something bought or unlocked left";
     if (T.sd_receipts != SD_RCPT_KNOWN) return "receipts left";
