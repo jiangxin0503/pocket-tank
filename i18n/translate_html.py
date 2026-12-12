@@ -34,7 +34,7 @@ REPL = [
      "此浏览器无法访问 USB 设备。请在电脑上使用 Chrome 或 Edge。"),
     ("Open this page with https:// to install.", "请通过 https:// 打开本页面以安装。"),
     ("<b>Updating?</b> Use the same button. It never erases your tank: your fish, their names, badges, sand dollars and decorations all stay.",
-     "<b>要更新？</b>用同一个按钮即可。它绝不会清除你的鱼缸：鱼、名字、徽章、沙钱和装饰都会保留。"),
+     "<b>要更新？</b>用同一个按钮即可。它绝不会清除你的鱼缸：鱼、名字、徽章、金币和装饰都会保留。"),
     ("The pop-up says <em>Install</em> even when you're updating. That's normal. If the screen is dark, the tank is asleep: press <kbd>PWR</kbd> firmly to wake it first, or it won't show up in the list.",
      "即使是在更新，弹窗也会显示<em>安装</em>，这是正常的。如果屏幕是暗的，说明鱼缸在休眠：先用力按一下 <kbd>PWR</kbd> 唤醒它，否则它不会出现在列表里。"),
     ("<h2>Start over</h2>", "<h2>重新开始</h2>"),
