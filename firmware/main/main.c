@@ -1446,7 +1446,9 @@ static int shelf_pages(void) {
 static int shelf_price(void) { return shelf_count_type(0) > 0 ? SHELF_NEW_PRICE : 0; }   /* D4: the first of a kind free, another 300 */
 /* THE JELLY TANK's row (0.4.3, up to three, one a theme): CREW ONLY while there is a theme left to install and the board is off
    the crew (a board with all three, crew or not, shows INSTALLED); its words once all three are here */
-#ifdef TANK_P4
+#ifdef TANK_P4_LCD35
+static bool jelly_row_locked(void) { return false; }  /* P4 3.5 (hosted): the jelly tank is unlocked locally - there is no crew server on this build */
+#elif defined(TANK_P4)
 static bool jelly_row_locked(void) { return true; }   /* the big screens: NOT YET, whatever the shelf holds (0.4.4: render_big.c's note) */
 #else
 static bool jelly_row_locked(void) { return shelf_jelly_themes() != (1u << JELLY_THEME_N) - 1 && !net_port_crew(); }
@@ -1884,7 +1886,7 @@ static void shelf_tap(float x, float y, int64_t press_us) {   /* (press_us: when
         if (r == LIB_TAP_BACK) { s_sh_lib = false; touch_port_shelf_back(); return; }   /* (BACK stands where CLOSE does: its double, R2T-5) */
         if (r == LIB_TAP_ROW0 + 1) {                          /* THE JELLY TANK's row */
             if (shelf_jelly_themes() == (1u << JELLY_THEME_N) - 1) return;       /* ALL THREE INSTALLED: nothing to tap (0.4.3: one a theme) */
-            if (!net_port_crew()) { s_sh_note = true; ESP_LOGI(TAG, "MY TANKS: the jelly row on a board off the crew - its note"); }
+            if (jelly_row_locked()) { s_sh_note = true; ESP_LOGI(TAG, "MY TANKS: the jelly row is locked on this board - its note"); }
             else { s_sh_pick = true; s_pick = -1; ESP_LOGI(TAG, "MY TANKS: PICK A THEME"); }
             open_wait_start(&s_lib_wait, esp_timer_get_time());
             return;
