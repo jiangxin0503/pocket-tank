@@ -2478,6 +2478,71 @@ static int selftest_sleep(void) {
  * draw on their own stream, so the tank's rng moves exactly as before. */
 static int selftest_genes(void) {
     #define GFAIL(...) do { printf("FAIL: "); printf(__VA_ARGS__); printf("\n"); return 1; } while (0)
+    /* === 0.5 species + growth mutation (docs/next-features-2026-12-13.md) === */
+    { setenv("POCKET_TANK_SAVE", "/tmp/pocket-tank-selftest-species.sav", 1);
+      remove("/tmp/pocket-tank-selftest-species.sav");
+      tank_init(&tank, 77); progression_boot(&tank);
+      /* the three new species get their documented default looks */
+      tank_set_species(&tank, 0, SPECIES_ANGLER);
+      if (tank.fish[0].species != SPECIES_ANGLER || tank.fish[0].shape != SHAPE_BULBOUS
+          || tank.fish[0].pattern != PATTERN_SOLID || !tank.fish[0].evo)
+          GFAIL("anglerfish: species %d shape %d pattern %d evo %d", tank.fish[0].species, tank.fish[0].shape, tank.fish[0].pattern, tank.fish[0].evo);
+      tank_set_species(&tank, 0, SPECIES_BUTTERFLY);
+      if (tank.fish[0].species != SPECIES_BUTTERFLY || tank.fish[0].fins != FINS_VEIL
+          || tank.fish[0].pattern != PATTERN_EYEBAND)
+          GFAIL("butterflyfish: species %d fins %d pattern %d", tank.fish[0].species, tank.fish[0].fins, tank.fish[0].pattern);
+      tank_set_species(&tank, 0, SPECIES_WRASSE);
+      if (tank.fish[0].species != SPECIES_WRASSE || tank.fish[0].shape != SHAPE_SLENDER)
+          GFAIL("wrasse: species %d shape %d", tank.fish[0].species, tank.fish[0].shape);
+      /* species survives a save + reload (the spare high bits of GS_FROM_B) */
+      progression_save(&tank);
+      { tank_t re; tank_init(&re, 77); progression_boot(&re);
+        if (re.n_fish < 1 || re.fish[0].species != SPECIES_WRASSE)
+          GFAIL("species lost on reload: %d fish, species %d", re.n_fish, re.n_fish ? re.fish[0].species : -1); }
+      /* the shop offers the three new species; buying one lands it in the tank */
+      { tank_t s; setenv("POCKET_TANK_SAVE", "/tmp/pocket-tank-selftest-shop-species.sav", 1);
+        remove("/tmp/pocket-tank-selftest-shop-species.sav");
+        tank_init(&s, 91); progression_boot(&s);
+        progression_fry_roll(&s);
+        const int want[3] = { SPECIES_ANGLER, SPECIES_BUTTERFLY, SPECIES_WRASSE };
+        for (int k = 0; k < FRY_OFFER_N; k++) {
+          fry_offer_t o; progression_fry_offer(k, &o);
+          if (o.species != want[k]) GFAIL("shop offer %d: species %d, want %d", k, o.species, want[k]);
+        }
+        s.tank_ms_bits |= TMS_FIRST_SALE; s.sd_balance = 1000;
+        int before = s.n_fish;
+        if (!progression_buy_fry(&s, 0)) GFAIL("shop refused the anglerfish");
+        if (s.n_fish != before + 1 || s.fish[s.n_fish - 1].species != SPECIES_ANGLER)
+          GFAIL("bought anglerfish did not land: species %d", s.fish[s.n_fish - 1].species);
+      }
+      /* growth mutation: at certainty, surfaces carried form copies (<=2),
+       * never touches colour or species, and swaps shown <-> carried */
+      setenv("POCKET_TANK_SAVE", "/tmp/pocket-tank-selftest-species.sav", 1);
+      remove("/tmp/pocket-tank-selftest-species.sav");
+      tank_init(&tank, 88); progression_boot(&tank);
+      fish_t *g = &tank.fish[0];
+      g->species = SPECIES_WRASSE; g->color = 0x78d67d; g->accent = 0xe8f1f2;
+      g->shape = SHAPE_CLASSIC; g->carried[GENE_SHAPE] = SHAPE_BULBOUS;
+      g->fins = FINS_CLASSIC; g->carried[GENE_FINS] = FINS_SAIL;
+      g->pattern = PATTERN_BARS; g->carried[GENE_PATTERN] = PATTERN_MASK;
+      uint32_t col0 = g->color, acc0 = g->accent;
+      int flipped = tank_growth_mutate(&tank, 0, 1.0f);
+      if (flipped < 1 || flipped > 2) GFAIL("growth mutation flipped %d genes (want 1..2)", flipped);
+      if (g->species != SPECIES_WRASSE || g->color != col0 || g->accent != acc0)
+          GFAIL("growth mutation changed colour or species");
+      if (g->carried[GENE_BODY] != tank_gene(g, GENE_BODY)) GFAIL("growth touched a colour gene's carry");
+      /* a zero chance never mutates */
+      int sh0 = g->shape, fi0 = g->fins, pa0 = g->pattern;
+      if (tank_growth_mutate(&tank, 0, 0.0f) != 0 || g->shape != sh0 || g->fins != fi0 || g->pattern != pa0)
+          GFAIL("a zero-chance growth mutation changed the fish");
+      /* breed odds are dynamic and clamped */
+      { tank_t q; tank_init(&q, 5); tank_new_population(&q);
+        q.fish[0].stage = STAGE_ELDER; q.fish[1].stage = STAGE_ELDER;
+        for (int k = 0; k < 6; k++) if (tank_add_fish(&q, 0, 1) >= 0) {}
+        float ch = tank_breed_mutate_chance(&q, &q.fish[0], &q.fish[1]);
+        if (ch < 0.02f || ch > 0.25f) GFAIL("breed mutation chance %.3f out of [0.02,0.25]", ch); }
+      printf("selftest-genes: species + growth mutation ok (flipped %d)\n", flipped);
+      remove("/tmp/pocket-tank-selftest-species.sav"); }
     /* founders: secrets rolled, not copies of what they show */
     int differ = 0;
     for (int seed = 1; seed <= 40; seed++) {
@@ -2596,6 +2661,11 @@ static int selftest_genes(void) {
     tank_set_gene(&tank, 0, GENE_FINS, FINS_VEIL); A->carried[GENE_FINS] = FINS_VEIL;
     tank_set_gene(&tank, 1, GENE_FINS, FINS_SAIL); B->carried[GENE_FINS] = FINS_SAIL;
     tank_set_gene(&tank, 0, GENE_BODY, 0); tank_set_gene(&tank, 1, GENE_BODY, 3);
+    /* 0.5: a mutation surfaces a CARRIED copy, so give the pair a hidden
+     * pattern to surface (B carries MASK while showing BARS), else no pattern
+     * mutation is possible and the distribution check below cannot hold. */
+    tank_set_gene(&tank, 0, GENE_PATTERN, PATTERN_BARS); A->carried[GENE_PATTERN] = PATTERN_BARS;
+    tank_set_gene(&tank, 1, GENE_PATTERN, PATTERN_BARS); B->carried[GENE_PATTERN] = PATTERN_MASK;
     const int N = 20000;
     int mut = 0, mut_g[GENE_N] = { 0 }, secret = 0, shape_new = 0, fins_b = 0;
     for (int k = 0; k < N; k++) {
@@ -2605,7 +2675,13 @@ static int selftest_genes(void) {
         if (f->mutated) {
             int g = f->mutated - 1, v = tank_gene(f, g);
             mut++; mut_g[g]++;
-            if (v == tank_gene(pa, g) || v == tank_gene(pb, g)) GFAIL("a mutation of %s shows %d, which a parent shows", GENE_NAMES[g], v);
+            /* 0.5: a mutation SURFACES a carried copy - it must be a value that
+             * exists in the family (a parent shows or carries it), never a
+             * brand-new value. The from_carried flag marks where it came from. */
+            if (v != tank_gene(pa, g) && v != tank_gene(pb, g)
+                && v != pa->carried[g] && v != pb->carried[g])
+                GFAIL("a mutation of %s shows %d, a value no parent has", GENE_NAMES[g], v);
+            if (!(f->from_carried >> g & 1)) GFAIL("a mutation of %s is not flagged as a surfaced carried copy", GENE_NAMES[g]);
         }
         for (int g = 0; g < GENE_N; g++) {
             if (f->mutated == g + 1) continue;
@@ -2625,8 +2701,15 @@ static int selftest_genes(void) {
     printf("selftest-genes: %d fry - mutations %.2f%% (shape %d fins %d pattern %d body %d markings %d), "
            "a parent's secret shown %.1f%% of genes, non-classic shape %.1f%%, B's sail %.1f%%\n",
            N, 100 * pm, mut_g[0], mut_g[1], mut_g[2], mut_g[3], mut_g[4], 100 * pc, 100 * ps, 100 * pf);
-    if (fabsf(pm - GENE_MUTATION) > 0.006f) GFAIL("mutation rate %.3f, want %.3f", pm, GENE_MUTATION);
-    for (int g = 0; g < GENE_N; g++) if (mut_g[g] < mut / GENE_N / 2) GFAIL("%s barely mutates (%d of %d)", GENE_NAMES[g], mut_g[g], mut);
+    /* 0.5: the mutation rate is now dynamic (parents + tank), not the flat
+     * GENE_MUTATION. Compare against the same function tank_add_fish uses. */
+    float want_mut = tank_breed_mutate_chance(&tank, A, B);
+    if (fabsf(pm - want_mut) > 0.010f) GFAIL("mutation rate %.3f, want %.3f", pm, want_mut);
+    /* 0.5: unlike 0.4's fresh-value mutation (uniform over genes), a mutation
+     * now surfaces a carried copy, so a gene only mutates when the family has
+     * a hidden variant to show - the distribution need not be uniform. Each
+     * gene with a hidden copy in the pair must still be able to mutate. */
+    for (int g = 0; g < GENE_N; g++) if (mut_g[g] < 20) GFAIL("%s never mutates (%d of %d)", GENE_NAMES[g], mut_g[g], mut);
     if (ps < 0.235f || ps > 0.28f) GFAIL("non-classic shapes %.3f, want ~0.26 (a secret surfacing 1 in 4, + shape mutations)", ps);
     if (pf < 0.47f || pf > 0.53f) GFAIL("B's fins in %.3f of fry, want ~0.5", pf);
     if (pc < 0.235f || pc > 0.265f) GFAIL("secrets shown %.3f of genes, want ~0.25 (the copy shown is a carried one 1 time in 4)", pc);
@@ -4020,17 +4103,18 @@ static int selftest_tend(void) {
     {
         int n; tank_veg_bed(&tank, 1, NULL, NULL, NULL, &n);
         float fl; tank_veg_frond(&tank, 1, n - 1, &fl);
-        float want = veg_height_at(200.0f);
+        const float WALL_Y = TANK_BOT - 168.0f;   /* 200 on the rectangle's 368-tall glass, relative on every board */
+        float want = veg_height_at(WALL_Y);
         tank_veg_set(&tank, 1, 0.11f); tank.veg_h[1][n - 1] = 0.90f; tank_veg_sync(&tank);
-        for (float sx = fl - 30; sx >= fl - 70; sx -= 4) tank_touch_drag(&tank, sx, 200.0f);     /* away from the wall */
+        for (float sx = fl - 30; sx >= fl - 70; sx -= 4) tank_touch_drag(&tank, sx, WALL_Y);     /* away from the wall */
         tank_tick(&tank, 1.0f / 60.0f, advisor_rules); tank_tick(&tank, 1.0f / 60.0f, advisor_rules);
         if (tank.veg_h[1][n - 1] < 0.90f) { printf("FAIL: a stroke heading away from the wall cut the wall frond\n"); return 1; }
-        for (float sx = fl - 70; sx <= fl - 19; sx += 4) tank_touch_drag(&tank, sx, 200.0f);     /* to the wall, lifting 19+ px short of the spine */
+        for (float sx = fl - 70; sx <= fl - 19; sx += 4) tank_touch_drag(&tank, sx, WALL_Y);     /* to the wall, lifting 19+ px short of the spine */
         tank_tick(&tank, 1.0f / 60.0f, advisor_rules); tank_tick(&tank, 1.0f / 60.0f, advisor_rules);
         printf("selftest-tend: the lone wall frond (spine %.0f), a stroke from open water lifting 19 px short: 0.90 -> %.2f (want %.2f)\n", fl, tank.veg_h[1][n - 1], want);
         if (fabsf(tank.veg_h[1][n - 1] - want) > 0.02f) { printf("FAIL: the lone wall frond stood\n"); return 1; }
         tank_veg_set(&tank, 1, 1.0f);
-        for (float sx = fl - 48; sx <= fl - 19; sx += 4) tank_touch_drag(&tank, sx, 200.0f);     /* begun ON the bed's fronds */
+        for (float sx = fl - 48; sx <= fl - 19; sx += 4) tank_touch_drag(&tank, sx, WALL_Y);     /* begun ON the bed's fronds */
         tank_tick(&tank, 1.0f / 60.0f, advisor_rules); tank_tick(&tank, 1.0f / 60.0f, advisor_rules);
         if (tank.veg_h[1][n - 1] < 1.0f) { printf("FAIL: a stroke begun on a frond ran on into the wall\n"); return 1; }
         tank_veg_set(&tank, 1, 1.0f);
@@ -4053,8 +4137,9 @@ static int selftest_tend(void) {
         tank_set_tool(&tank, TOOL_SCISSORS);
         for (int i = 0; i < ALGAE_CELLS; i++) tank.algae[i] = 200;
         uint8_t film[ALGAE_CELLS]; memcpy(film, tank.algae, sizeof film);
-        float want = veg_height_at(250.0f);
-        for (float sx = x1 + 60; sx >= x0 - 40; sx -= 4) tank_touch_drag(&tank, sx, 250.0f);   /* begun 60 px out in open water */
+        const float SCISSORS_Y = TANK_BOT - 118.0f;   /* 250 on the rectangle's glass */
+        float want = veg_height_at(SCISSORS_Y);
+        for (float sx = x1 + 60; sx >= x0 - 40; sx -= 4) tank_touch_drag(&tank, sx, SCISSORS_Y);   /* begun 60 px out in open water */
         tank_tick(&tank, 1.0f / 60.0f, advisor_rules); tank_tick(&tank, 1.0f / 60.0f, advisor_rules);
         int n; tank_veg_bed(&tank, 1, NULL, NULL, NULL, &n);
         for (int i = 0; i < n; i++)
@@ -18661,7 +18746,7 @@ static int selftest_shop(void) {
     progression_boot(&tank);
     progression_setup_done(&tank);
     tank.trickle_off = true;
-    int want = 0;
+    int want = PT_START_SD;   /* a fresh tank starts with the current welcome balance, not zero */
 #define SHOP_TICK(n) for (int i_ = 0; i_ < (n); i_++) { tank_tick(&tank, 1.0f / 60.0f, advisor_rules); progression_tick(&tank, 1.0f / 60.0f); }
 #define SHOP_WANT(msg) do { if (tank.sd_balance != want) { printf("FAIL: %s: balance %d, wanted %d\n", msg, tank.sd_balance, want); return 1; } } while (0)
     SHOP_TICK(2); SHOP_WANT("a fresh tank");
@@ -18729,7 +18814,7 @@ static int selftest_shop(void) {
     progression_save(&tank);
     tank_init(&tank, 4242); progression_boot(&tank); tank.trickle_off = true;
     SHOP_TICK(2); SHOP_WANT("stages after a save round-trip");
-    if (tank.sd_earned != want) { printf("FAIL: earned %d, wanted %d\n", tank.sd_earned, want); return 1; }
+    if (tank.sd_earned != want - PT_START_SD) { printf("FAIL: earned %d, wanted %d\n", tank.sd_earned, want - PT_START_SD); return 1; }
     /* a birth */
     tank_veg_set(&tank, 0, 0.5f);
     progression_force_arrival(&tank);

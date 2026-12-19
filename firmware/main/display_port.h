@@ -43,6 +43,8 @@ bool display_port_quarters(void);
 /* director `turn`: try another MADCTL / gap for a side (-1 keeps one), and read them back */
 void display_port_side_tune(int madctl, int gx, int gy);
 void display_port_side_info(int *madctl, int *gx, int *gy, bool *on);
+/* P4 3.5 only: rows per SPI window in the dirty-band writer (1..4, default 1) */
+void display_port_lcd35_txrows(int rows);
 void display_port_probe(bool on);   /* director `turn probe on|off`: the edges' colour bands (display_port_sh8601.c) */
 /* panel brightness 0..255 (DCS 0x51; the init sequence starts at 255). Kept
  * across display_port_wake, which re-inits the panel. */

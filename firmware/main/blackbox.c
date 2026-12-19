@@ -6,7 +6,6 @@
 #include "esp_app_desc.h"
 #include "esp_attr.h"
 #include "esp_debug_helpers.h"
-#include "esp_cpu_utils.h"
 #include "esp_flash.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
@@ -23,6 +22,7 @@
 #include "hal/wdt_hal.h"
 #include "soc/rtc.h"
 #if __XTENSA__
+#include "esp_cpu_utils.h"       /* esp_cpu_process_stack_pc, only in the Xtensa backtrace below */
 #include "xtensa_context.h"
 #endif
 #include <stdio.h>

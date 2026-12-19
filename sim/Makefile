@@ -17,7 +17,12 @@ SDL_LIBS   := $(shell $(PKGCFG) --libs sdl3)
 # `make SQUARE=1`: the square's 480 x 480 tank (the Waveshare 2.16) as ./fishsim-square
 # `make P4=1`: the home tank's 640 x 400 world (the Waveshare P4 10.1, drawn 2x there) as ./fishsim-p4
 # `make TAB5=1`: the small home tank's 1280 x 720 world (the M5Stack Tab5) as ./fishsim-tab5
-ifdef ROUND
+# `make LCD35=1`: the P4 3.5 inch's 480 x 320 landscape world (ST7796 SPI) as ./fishsim-lcd35
+ifdef LCD35
+BUILD   := build-lcd35
+OUT     := fishsim-lcd35
+ROUNDF  := -DTANK_P4_LCD35
+else ifdef ROUND
 BUILD   := build-round
 OUT     := fishsim-round
 ROUNDF  := -DTANK_ROUND

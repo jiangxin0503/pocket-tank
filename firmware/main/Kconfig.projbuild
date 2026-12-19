@@ -74,10 +74,24 @@ menu "pocket-tank"
             On = TANK_P4_LCD8: the 10.1's image with the 8 inch panel's own
             JD9365 init table (Waveshare's BSP). Untried on a board: BETA.
             tools/flash_p4_beta.sh 8 (docs/board-p4-7-8-beta.md).
+    config POCKET_TANK_P4_LCD35
+        bool "The P4 3.5in: Waveshare ESP32-P4-WIFI6-Touch-LCD-3.5 (480x320 landscape, ST7796 SPI)"
+        default n
+        depends on POCKET_TANK_P4 && !POCKET_TANK_TAB5 && !POCKET_TANK_P4_LCD7 && !POCKET_TANK_P4_LCD8
+        help
+            On = TANK_P4_LCD35: the tank IS the 3.5 inch glass - a 480 x 320
+            landscape world sent to an ST7796 over SPI, FT6336 touch, ES8311
+            audio, AXP2101 power. Unlike the DSI P4 boards no PPA scaling is
+            used. Built with SDKCONFIG_DEFAULTS="sdkconfig.defaults;sdkconfig.p4;sdkconfig.p4lcd35"
+            (docs/board-p4-lcd35.md).
     config POCKET_TANK_DISPLAY_JD9365
         bool "Drive the Waveshare 10.1in IPS (JD9365 over MIPI-DSI, the P4 home tank)"
         default n
-        depends on IDF_TARGET_ESP32P4
+        depends on IDF_TARGET_ESP32P4 && !POCKET_TANK_P4_LCD35
+    config POCKET_TANK_DISPLAY_ST7796
+        bool "Drive the Waveshare 3.5in IPS (ST7796 over SPI, the P4 LCD35)"
+        default n
+        depends on IDF_TARGET_ESP32P4 && POCKET_TANK_P4_LCD35
     config POCKET_TANK_NO_RADIO
         bool "No radio in this image: the network and link ports are stubs"
         default n

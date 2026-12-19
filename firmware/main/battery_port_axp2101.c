@@ -93,7 +93,7 @@ static bool ina_r16(uint8_t reg, uint16_t *v) {
 }
 static bool ina_w16(uint8_t reg, uint16_t v) { uint8_t b[3] = { reg, (uint8_t)(v >> 8), (uint8_t)v }; return s_ina && i2c_master_transmit(s_ina, b, 3, 50) == ESP_OK; }
 static void tab5_gauge_init(i2c_master_bus_handle_t bus) {
-    i2c_device_config_t c = { .dev_addr_length = I2C_ADDR_BIT_LEN_7, .device_address = INA226_ADDR, .scl_speed_hz = 400000 };
+    i2c_device_config_t c = { .dev_addr_length = I2C_ADDR_BIT_LEN_7, .device_address = INA226_ADDR, .scl_speed_hz = 100000 };   /* BSP default 100 kHz */
     uint16_t mid = 0, did = 0;
     if (!bus || i2c_master_probe(bus, INA226_ADDR, 50) != ESP_OK || i2c_master_bus_add_device(bus, &c, &s_ina) != ESP_OK) {
         s_ina = NULL; ESP_LOGW("battery", "Tab5: the INA226 (0x41) did not answer: no battery meter"); return; }
@@ -144,7 +144,7 @@ bool battery_port_init(i2c_master_bus_handle_t bus) {
         return false;
     }
     i2c_device_config_t cfg = { .dev_addr_length = I2C_ADDR_BIT_LEN_7,
-                                .device_address = AXP2101_ADDR, .scl_speed_hz = 400000 };
+                                .device_address = AXP2101_ADDR, .scl_speed_hz = 100000 };   /* BSP default 100 kHz */
     if (i2c_master_bus_add_device(bus, &cfg, &s_dev) != ESP_OK) return false;
 #ifndef TANK_P4   /* (the big screens have no black box in 0.4.3: blackbox.h) */
     {   /* THE BLACK BOX (0.4.3): the PMIC as this boot found it - why the last run ended (power-off source), what woke it, the

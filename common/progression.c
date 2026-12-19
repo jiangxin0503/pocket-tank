@@ -1237,11 +1237,22 @@ static void set_tms(tank_t *t, uint32_t bit) { if (!(t->tank_ms_bits & bit)) { t
 /* the stage the age has earned. Only the director's set_age (`down`) takes
  * one away: a fish grown up under shorter stage times (0.3.4 and before)
  * keeps its stage on the longer ones and grows on from there. */
-static void apply_stage(fish_t *f, double age, bool down) {
+static void apply_stage(tank_t *t, int i, double age, bool down) {
+    fish_t *f = &t->fish[i];
     stage_t st = age >= STAGE_ELDER_AGE ? STAGE_ELDER : age >= STAGE_ADULT_AGE ? STAGE_ADULT
                : age >= STAGE_JUV_AGE ? STAGE_JUV : STAGE_FRY;
     if (st < f->stage && !down) st = f->stage;
-    if (st != f->stage) { f->stage = st; mark_dirty(); }         /* silent surprise */
+    if (st != f->stage) {
+        stage_t old = f->stage;
+        f->stage = st; mark_dirty();                            /* silent surprise */
+        /* GROWTH MUTATION (0.5, docs/next-features-2026-12-13.md): a natural
+         * step up may surface a carried form gene - 10% into JUV / ADULT,
+         * 3% into ELDER. Never on a director's `down` rewind. */
+        if (!down && st > old) {
+            float chance = st == STAGE_ELDER ? 0.03f : 0.10f;
+            if (tank_growth_mutate(t, i, chance) > 0) mark_dirty();
+        }
+    }
     if (st >= STAGE_JUV)   set_ms(f, MS_REACHED_JUV);
     if (st >= STAGE_ADULT) set_ms(f, MS_REACHED_ADULT);
     if (st >= STAGE_ELDER) set_ms(f, MS_REACHED_ELDER);
@@ -2148,24 +2159,19 @@ bool progression_fry_room_to_buy(const tank_t *t) { return progression_fry_room(
 int  progression_fry_left(void) { int n = 0; for (int k = 0; k < FRY_OFFER_N; k++) n += !(s_fry_sold >> k & 1); return n; }
 float progression_fry_new_in_s(void) { double s = FRY_OFFER_S - s_fry_age; return s > 0 ? (float)s : 0; }
 void progression_fry_offer(int k, fry_offer_t *o) {
-    /* three different bodies: the seed shuffles the eight and the first three are the offer */
-    uint32_t h = fry_hash(s_fry_seed * 2654435761u + 0x5eed);
-    int order[FRY_BODY_N];
-    for (int i = 0; i < FRY_BODY_N; i++) order[i] = i;
-    for (int i = FRY_BODY_N - 1; i > 0; i--) { h = fry_hash(h + (uint32_t)i); int j = (int)(h % (uint32_t)(i + 1)), x = order[i]; order[i] = order[j]; order[j] = x; }
     if (k < 0 || k >= FRY_OFFER_N) k = 0;
-    uint32_t body = FRY_COLORS[order[k]];
-    int a = (int)(fry_hash(h ^ (0xacce5u * (uint32_t)(k + 1))) % 9u);
-    if (FRY_COLORS[a] == body) a = (a + 1) % 9;              /* markings the body's own colour would vanish */
-    o->body = body; o->accent = FRY_COLORS[a]; o->sold = (s_fry_sold >> k & 1) != 0;
-    {   /* ITS FORM (0.4, 11-01, Strato: the shop's fry were all CLASSIC / CLASSIC / BARS - genetics never reached it): the three bodies,
-           one each (shuffled by the seed, as the colors are); fins and pattern its own roll, even odds. The seed is saved: the same three */
-        uint32_t hs = fry_hash(s_fry_seed * 40503u + 0xb0d1u); int sh[SHAPE_N];
-        for (int i = 0; i < SHAPE_N; i++) sh[i] = i;
-        for (int i = SHAPE_N - 1; i > 0; i--) { hs = fry_hash(hs + (uint32_t)i); int j = (int)(hs % (uint32_t)(i + 1)), x = sh[i]; sh[i] = sh[j]; sh[j] = x; }
-        uint32_t g = fry_hash(fry_hash(h ^ (0x6e5e5u * (uint32_t)(k + 7))) + 0x9e37u);
-        o->shape = (uint8_t)sh[k % SHAPE_N]; o->fins = (uint8_t)((g >> 4) % FINS_N); o->pattern = (uint8_t)((g >> 12) % PATTERN_N);
-    }
+    /* 0.5: the shop sells the three new species, one each - the Anglerfish,
+     * the Butterflyfish and the Wrasse. k maps straight to the species so
+     * every offer shows all three; their default looks come from tank.c. */
+    const int offer_species[FRY_OFFER_N] = { SPECIES_ANGLER, SPECIES_BUTTERFLY, SPECIES_WRASSE };
+    int species = offer_species[k];
+    int body_i = 0, accent_i = 0, shape = 0, fins = 0, pattern = 0;
+    tank_species_look(species, &body_i, &accent_i, &shape, &fins, &pattern);
+    o->body = body_i ? LOOK_BODY[body_i] : FRY_COLORS[k];
+    o->accent = LOOK_ACCENT[accent_i];
+    o->sold = (s_fry_sold >> k & 1) != 0;
+    o->shape = (uint8_t)shape; o->fins = (uint8_t)fins; o->pattern = (uint8_t)pattern;
+    o->species = (uint8_t)species;
 }
 void progression_fry_roll(tank_t *t) {
     s_fry_seed = (uint16_t)(1 + (int)tank_randf(t, 0, 65534.99f));   /* never 0: 0 = none drawn */
@@ -2187,6 +2193,7 @@ bool progression_buy_fry(tank_t *t, int k) {
     int slot = tank_add_bought_fry(t, o.body, o.accent);
     if (slot < 0) return false;
     t->fish[slot].shape = o.shape; t->fish[slot].fins = o.fins; t->fish[slot].pattern = o.pattern;   /* the form it was sold with */
+    tank_set_species(t, slot, o.species);          /* 0.5: the species sets its own default look + innate parts + carried copies */
     tank_roll_carried(t, slot);                    /* ... and copies it carries, a founder's roll: its fry may surprise */
     t->sd_balance -= SD_PRICE_FRY;
     s_fry_sold |= (uint8_t)(1u << k);
@@ -2718,7 +2725,7 @@ static void set_age(tank_t *t, int idx, float seconds, bool down) {
     if (idx < 0 || idx >= t->n_fish) return;
     s_age[idx] = seconds < 0 ? 0 : seconds;
     if (down || s_lived[idx] < s_age[idx]) s_lived[idx] = s_age[idx];   /* (lived is never less than grown; set down: the same) */
-    apply_stage(&t->fish[idx], s_age[idx], down);
+    apply_stage(t, idx, s_age[idx], down);
     apply_growth(&t->fish[idx]);
     mark_dirty();
 }
@@ -2846,7 +2853,8 @@ static bool load_save(tank_t *t, int64_t *saved_unix) {
             f->pattern = gs[GS_PATTERN] < PATTERN_N ? gs[GS_PATTERN] : 0;
             for (int g = 0; g < GENE_N; g++) f->carried[g] = gs[GS_CARRIED + g] < tank_gene_values(g) ? gs[GS_CARRIED + g] : 0;
             f->mutated = gs[GS_MUTATED] <= GENE_N ? gs[GS_MUTATED] : 0;
-            f->from_b = gs[GS_FROM_B]; f->from_carried = gs[GS_FROM_CARRIED];
+            f->from_b = gs[GS_FROM_B] & 0x1F; f->from_carried = gs[GS_FROM_CARRIED];   /* 0.5: low 5 bits are the from_b gene flags */
+            { uint8_t sp = (uint8_t)(gs[GS_FROM_B] >> 5); f->species = sp < SPECIES_N ? sp : SPECIES_CLASSIC; }   /* high bits = species; old saves read 0 = CLASSIC */
         } else { tank_roll_carried(t, i); upgraded = true; }   /* a fish from before 0.4: the same look, a secret from now on */
         if (ts >= 0 && SVF(sv, fish_uid, ts)) { f->uid = SVF(sv, fish_uid, ts); f->parent_uid[0] = SVF(sv, parent_uid, ts)[0]; f->parent_uid[1] = SVF(sv, parent_uid, ts)[1]; }
         else upgraded = true;
@@ -3198,7 +3206,7 @@ void progression_slept(tank_t *t, float seconds) {
         s_lived[i] += seconds;                 /* (alive all of it, next door too) */
         if (t->fish[i].away) continue;
         s_age[i] += seconds * SLEEP_GROWTH_FRAC;
-        apply_stage(&t->fish[i], s_age[i], false); apply_growth(&t->fish[i]);
+        apply_stage(t, i, s_age[i], false); apply_growth(&t->fish[i]);
     }
     /* the tank milestone (2026-09-15, was "first quiet night" - every fish
        resting under the old day/night cycle): one unbroken stretch of device
@@ -3362,7 +3370,7 @@ void progression_tick(tank_t *t, float dt) {
         s_lived[i] += aged;                                  /* (alive next door too) */
         if (f->away) continue;                               /* it grows next door: its passport's age comes back with it */
         s_age[i] += aged;
-        if (!rise_held(f->uid)) apply_stage(f, s_age[i], false);   /* (SLP-3: a gift's stage waits one tick for its card) */
+        if (!rise_held(f->uid)) apply_stage(t, i, s_age[i], false);   /* (SLP-3: a gift's stage waits one tick for its card) */
         apply_growth(f);
         /* THE PARAGON (0.4.3): old enough, at home, the light on, not hungry - its three are rolled, once (the card and the
            fish card's EVOLVE follow from tank_evo_ready) */
@@ -3647,7 +3655,9 @@ static bool save_tank(tank_t *t) {
         uint8_t *gs = SVF(sv, genes, i);
         gs[GS_HAS] = 1; gs[GS_SHAPE] = f->shape; gs[GS_FINS] = f->fins; gs[GS_PATTERN] = f->pattern;
         for (int g = 0; g < GENE_N; g++) gs[GS_CARRIED + g] = f->carried[g];
-        gs[GS_MUTATED] = f->mutated; gs[GS_FROM_B] = f->from_b; gs[GS_FROM_CARRIED] = f->from_carried;
+        gs[GS_MUTATED] = f->mutated;
+        gs[GS_FROM_B] = (uint8_t)((f->from_b & 0x1F) | ((f->species & 0x03) << 5));   /* 0.5: species rides the spare high bits */
+        gs[GS_FROM_CARRIED] = f->from_carried;
         SVF(sv, fish_uid, i) = f->uid; SVF(sv, parent_uid, i)[0] = f->parent_uid[0]; SVF(sv, parent_uid, i)[1] = f->parent_uid[1];
         SVF(sv, lived_s1, i) = s_lived[i] < 4e9 ? (uint32_t)s_lived[i] + 1 : 4000000001u; SVF(sv, from_tank, i) = s_from[i]; SVF(sv, story_uid, i) = f->uid; SVF(sv, evo_w, i) = tank_evo_pack(f); s->evo_spare = evo_spare(f, SVF(sv, evo_w, i)); passport_stretch_from(SVF(sv, stretch, i), f);   /* ITS STORY (0.4.2) */
         SVF(sv, fish_print, i) = fish_print(f->preset, f->bold0, f->sociable0);

@@ -35,6 +35,9 @@
 #define TANK_W 480
 #define TANK_H 480
 #endif
+/* The 3.5 inch board (TANK_P4_LCD35) keeps the standard 448 x 368 world: its 480 x 320 glass is
+ * short enough that the pages would not fit, so the display port SCALES the frame onto the glass
+ * (docs/board-p4-lcd35.md). Every board's game logic and page layout therefore stay identical. */
 #ifdef TANK_P4                  /* the HOME TANK (Waveshare ESP32-P4-WIFI6-Touch-LCD-10.1, 2026-10-12): the 1280 x 800 IPS glass
                                  * px for px (Strato, on the first 2x picture: "everything feels too large ... the fish should feel
                                  * like the same fish when they move from a small tank to a larger tank"): every sprite the size it
@@ -162,6 +165,13 @@ enum { FINS_CLASSIC, FINS_VEIL, FINS_SAIL, FINS_N };
 enum { PATTERN_BARS, PATTERN_MASK, PATTERN_EYEBAND, PATTERN_SOLID, PATTERN_N };
 #define PATTERN_TILES 3
 extern const char *const SHAPE_NAMES[SHAPE_N], *const FINS_NAMES[FINS_N], *const PATTERN_NAMES[PATTERN_N];
+/* fish species (0.5, docs/next-features-2026-12-13.md): a species is a named
+ * kind with its own default look (shape / fins / pattern / colours) and, later,
+ * its own diet. SPECIES_CLASSIC is every fish before 0.5 and the default for a
+ * new fry - it changes nothing about how an untouched fish draws or swims.
+ * The three new species are the Anglerfish, the Butterflyfish and the Wrasse. */
+enum { SPECIES_CLASSIC, SPECIES_ANGLER, SPECIES_BUTTERFLY, SPECIES_WRASSE, SPECIES_N };
+extern const char *const SPECIES_NAMES[SPECIES_N];
 /* heredity (0.4): five genes. Every fish SHOWS one copy of each and CARRIES a
  * second it does not show. A fry takes one copy from each parent - the one
  * that parent shows, or GENE_PASS_CARRIED of the time the one it carries -
@@ -499,6 +509,10 @@ typedef struct {
      * fin arrangement at ADULT (a fry and a juvenile have the plain tail).
      * Saved in the genes tail (progression.c). */
     uint8_t shape, fins, pattern;
+    /* species (0.5): the fish's kind. SPECIES_CLASSIC (0) for every fish made
+     * before 0.5 and by the old paths; a species sets the default look at birth
+     * and, later, the diet. Saved in the spare high bits of GS_FROM_B. */
+    uint8_t species;
     /* heredity (GENE_*): the copy of each gene it carries and does not show;
      * the gene that mutated at its birth (+ 1; 0 = none); and where each shown
      * copy came from - bit g of from_b: parent_b (else parent_a), of
@@ -1518,6 +1532,21 @@ void  tank_crit_names_owned(tank_t *t);               /* a name goes with its cr
  * setting it (the colours through tank_set_look: the fin follows the body,
  * the markings never match it) */
 int   tank_gene(const fish_t *f, int g);
+/* GROWTH MUTATION (0.5, docs/next-features-2026-12-13.md): called by the
+ * progression's stage transition when a fish grows up. Replaces up to two of
+ * the shown shape / fins / pattern genes with the copy the fish already
+ * carries (a hidden family trait surfacing), by the growth odds. The chance
+ * is passed in by the caller (the stage's rate). Returns how many genes it
+ * flipped. Uses heredity's own stream, so main RNG draws never move. */
+int   tank_growth_mutate(tank_t *t, int slot, float chance);
+/* Set a fish's species and apply that species' default look (shop / director /
+ * tests). Carried copies follow the new shown genes. */
+void  tank_set_species(tank_t *t, int slot, int species);
+void  tank_species_look(int species, int *body, int *accent, int *shape, int *fins, int *pattern);
+/* BREED MUTATION ODDS (0.5): the probability a fry mutates, from its parents
+ * and the tank (crowding, glass dirt), replacing the old flat GENE_MUTATION.
+ * Used by tank_add_fish; exposed for the director / tests. */
+float tank_breed_mutate_chance(const tank_t *t, const fish_t *pa, const fish_t *pb);
 void  tank_set_gene(tank_t *t, int slot, int g, int v);
 /* roll the copies a fish carries at random (a founding fish: the keeper
  * designs what it shows, the tank keeps a secret; a fish from before 0.4,

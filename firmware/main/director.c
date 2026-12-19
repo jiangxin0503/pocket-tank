@@ -665,6 +665,20 @@ static void run(tank_t *t, char *line) {
         if (argc > 1 && argv[1][0] >= '0' && argv[1][0] <= '3' && !argv[1][1]) {
             imu_port_seed_quarter(argv[1][0] - '0');   /* as if the IMU said so: it holds lying flat, a real turn takes over */
         } else if (argc > 2 && !strcmp(argv[1], "madctl")) display_port_side_tune((int)strtol(argv[2], NULL, 16), -1, -1);
+#ifdef TANK_P4_LCD35
+        else if (argc > 2 && !strcmp(argv[1], "rows")) { extern void display_port_lcd35_rows(int); display_port_lcd35_rows(atoi(argv[2])); }
+        else if (argc > 2 && !strcmp(argv[1], "txrows")) display_port_lcd35_txrows(atoi(argv[2]));
+        else if (argc > 2 && !strcmp(argv[1], "hz")) { extern void display_port_lcd35_hz(int); display_port_lcd35_hz(atoi(argv[2])); }
+        else if (argc > 2 && !strcmp(argv[1], "inv")) display_port_set_inverted(atoi(argv[2]) != 0);
+        else if (argc > 2 && !strcmp(argv[1], "test")) { extern void display_port_lcd35_testpat(int); display_port_lcd35_testpat(atoi(argv[2])); }
+        else if (argc > 1 && !strcmp(argv[1], "dirty")) {
+            extern int display_port_lcd35_diag(int *peak, int *full);
+            extern size_t display_port_lcd35_wrote(void);
+            int peak = 0, full = 0; int last = display_port_lcd35_diag(&peak, &full);
+            ESP_LOGI(TAG, "dirty bands: last %d peak %d near-full frames %d | wrote %u KB last frame",
+                     last, peak, full, (unsigned)(display_port_lcd35_wrote() / 1024));
+        }
+#endif
         else if (argc > 3 && !strcmp(argv[1], "gap")) display_port_side_tune(-1, atoi(argv[2]), atoi(argv[3]));
         else if (argc > 1 && !strcmp(argv[1], "sign")) imu_port_side_sign_flip();
         else if (argc > 2 && !strcmp(argv[1], "probe")) { display_port_probe(!strcmp(argv[2], "on")); ESP_LOGI(TAG, "turn probe %s", argv[2]); }
@@ -966,6 +980,7 @@ static void run(tank_t *t, char *line) {
 #ifdef TANK_P4
     } else if (!strcmp(c, "touch") && argc > 1 && !strcmp(argv[1], "gt")) {   /* the GT911's raw registers, ten reads */
         extern void touch_port_gt911_dump(void); touch_port_gt911_dump();
+    } else if (!strcmp(c, "touch") && argc > 1 && !strcmp(argv[1], "ft")) {   /* placeholder: handled in the unconditional block below */
     } else if (!strcmp(c, "p4")) {                   /* p4 <mask>: the home tank's display bisect (display_port_jd9365.c) - 1 no flush, 2 no switch, 4 no PPA, 8 no scene DMA */
         extern void display_port_p4_debug(int mask); extern void device_p4_prefetch(bool on);
         int m = argc > 1 ? atoi(argv[1]) : 0;
@@ -1283,6 +1298,8 @@ static void run(tank_t *t, char *line) {
         if (argc > 1) display_port_set_madctl((uint8_t)strtol(argv[1], NULL, 16));
         ESP_LOGI(TAG, "madctl: 0x%02x", display_port_madctl());
     } else if (!strcmp(c, "touch")) {
+        if (argc > 1 && !strcmp(argv[1], "ft")) { extern void touch_port_ft6336_dump(void); touch_port_ft6336_dump(); return; }
+        if (argc > 1 && !strcmp(argv[1], "ftprobe")) { extern void touch_port_ft6336_rescan(void); touch_port_ft6336_rescan(); return; }
         if (argc > 2 && !strcmp(argv[1], "bias")) touch_port_set_bias(atoi(argv[2]));
         if (argc > 2 && !strcmp(argv[1], "mirror")) touch_port_set_mirror(atoi(argv[2]));   /* the CST92xx boards: bit 0 x, bit 1 y, bit 2 swap */
         if (argc > 2 && !strcmp(argv[1], "log")) { touch_port_set_log(!strcmp(argv[2], "on")); ESP_LOGI(TAG, "touch log %s (a line per press, at its release)", argv[2]); }

@@ -16257,6 +16257,8 @@ static void fry_draw(uint16_t *fb, int stride, float x, float y, float size, con
     f.stage = STAGE_ADULT; f.color = o->body; f.fin = tank_fin_for(o->body); f.accent = o->accent;   /* (0.4, 11-01, Strato: the adult it grows into -
                                                                                                          its fins and markings show; a big form scaled down to fit) */
     f.shape = o->shape; f.fins = o->fins; f.pattern = o->pattern;
+    f.species = o->species;                       /* 0.5: an innate part (the angler's lure) shows on the shop portrait too */
+    if (o->species == SPECIES_ANGLER) f.evo = EVO_LURE;
     render_fish_portrait(fb, stride, x, y, size, &f, FISH_ROOM_ROW, clock);
 }
 static int fry_first_left(void) {
@@ -16374,8 +16376,9 @@ static void shop_lab_modal(ctx_t *c, const tank_t *t) {
 static void shop_fry_row(ctx_t *c, const tank_t *t, uint16_t *fb, int stride, int top) {
     int k = fry_first_left();
     bool room = progression_fry_room_to_buy(t), can = t->sd_balance >= SD_PRICE_FRY;
-    if (k >= 0) { fry_offer_t o; progression_fry_offer(k, &o); fry_draw(fb, stride, 48, top + 16, 0.9f, &o, t->clock); }
-    draw_text(c, 76, top + 2, 2, 0xffffff, "FRY");
+    if (k >= 0) { fry_offer_t o; progression_fry_offer(k, &o); fry_draw(fb, stride, 48, top + 16, 0.9f, &o, t->clock);
+                  draw_text(c, 76, top + 2, 2, MSP_TEAL, SPECIES_NAMES[o.species]); }   /* 0.5: the new species on offer, by name */
+    else draw_text(c, 76, top + 2, 2, 0xffffff, "FRY");
     if (k < 0) { char l[24]; fry_hours(l, sizeof l); draw_text(c, 76, top + 20, 2, MSP_QUIET, l); }
     else price_tag(c, 76, top + 20, SD_PRICE_FRY, can && room ? MSP_TEAL : MSP_QUIET);
     const char *b = render_shop_row_word(t, SHOP_ROW_FRY);
@@ -19148,6 +19151,30 @@ void render_shelf_lock_note(uint16_t *fb, int stride) {
         if (TLNOTE[k][0]) draw_text(&c, mx + (SHC_W - text_w(TLNOTE[k], 2)) / 2, y, 2, k >= 3 ? MSP_TEAL : 0xffffff, TLNOTE[k]);
     y += 10;
     draw_text(&c, mx + (SHC_W - text_w("TAP ANYWHERE TO CLOSE", 1)) / 2, y, 1, MSP_QUIET, "TAP ANYWHERE TO CLOSE");
+}
+
+/* LINK on a board with NO RADIO (CONFIG_POCKET_TANK_NO_RADIO, the P4 3.5): there is no wireless to link with, so
+   tapping LINK shows this note instead of silently dropping back to the tank (which looked like a dead button).
+   Same card language as the lock note; every line is an existing UI literal, so PT_ZH translates it. */
+#define NRNOTE_H (16 + 22 + 10 + 2 * LNOTE_LH + 10 + 8 + 14)
+static void nnote_box(int *mx, int *my) { *mx = (TANK_W - SHC_W) / 2; *my = (TANK_H - NRNOTE_H) / 2; }
+void render_link_noradio(uint16_t *fb, int stride) {
+    ctx_t c = ctx_frame(fb, stride);
+    for (int y = 0; y < TANK_H; y++) for (int x = 0; x < TANK_W; x++) px565_blend(&c, x, y, 0, 150);
+    int mx, my; nnote_box(&mx, &my);
+    rect_fill(&c, mx, my, SHC_W, NRNOTE_H, MSP_INK);
+    rect_edge(&c, mx, my, SHC_W, NRNOTE_H, MSP_TEAL); rect_edge(&c, mx + 1, my + 1, SHC_W - 2, NRNOTE_H - 2, MSP_TEAL);
+    int y = my + 16;
+    draw_text(&c, mx + (SHC_W - text_w("LINK", 2)) / 2, y, 2, 0xffffff, "LINK"); y += 22 + 10;
+    draw_text(&c, mx + (SHC_W - text_w("NO RADIO", 2)) / 2, y, 2, MSP_TEAL, "NO RADIO"); y += LNOTE_LH;
+    draw_text(&c, mx + (SHC_W - text_w("LINK: THE LINK DID NOT START", 1)) / 2, y, 1, 0xffffff, "LINK: THE LINK DID NOT START");
+    lit_button(&c, mx + (SHC_W - 98) / 2, my + NRNOTE_H - 16 - MSP_CLOSE_H, 98, MSP_CLOSE_H, "OK");
+}
+int render_link_noradio_tap(float x, float y) {
+    int mx, my; nnote_box(&mx, &my);
+    if (x < mx || x >= mx + SHC_W || y < my || y >= my + NRNOTE_H) return 1;   /* tap outside closes it */
+    int by = my + NRNOTE_H - 16 - MSP_CLOSE_H, bx = mx + (SHC_W - 98) / 2;
+    return x >= bx - 8 && x < bx + 98 + 8 && y >= by - 8 && y < by + MSP_CLOSE_H + 8 ? 1 : 0;
 }
 
 /* the PAIR card: the two fish, the heart between them, and PAIR THEM - 50 / CANCEL; or, a pair already set (the tool

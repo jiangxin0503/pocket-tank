@@ -23,6 +23,7 @@
 #define BL_FLOOR_P4_BETA   96u      /* 8 inch (Bananna 11-29, `bldty`): blank at 25, visible from 30, light on and off; 96 kept. 7 inch: the same 96, assumed from the 8 inch, not measured (Strato 11-29) */
 #define BL_FLOOR_TAB5      64u      /* the Tab5 (measure: `bldty`) */
 #define BL_FLOOR_LCD7_MCU  48u      /* the 7 inch's 0x96 (0..255): assumed with the 96 above, not measured (Strato 11-29) */
+#define BL_FLOOR_LCD35     64u      /* the 3.5 inch's GPIO 28 backlight: first guess (same driver as the 10.1), measure with `bldty` */
 
 /* the PWM frequency (0.4.4, 11-28 on Strato's Tab5): the Tab5's GPIO 22 drives its ME2212 boost converter's ENABLE,
  * not a dimming input - at 5 kHz (and 1 or 20 kHz) the converter cannot follow and duties 20..1023 all look alike; at
@@ -40,6 +41,8 @@
 
 #if defined(TANK_TAB5_HW)
 #define BL_FLOOR BL_FLOOR_TAB5
+#elif defined(TANK_P4_LCD35)
+#define BL_FLOOR BL_FLOOR_LCD35
 #elif defined(TANK_P4_LCD7) || defined(TANK_P4_LCD8)
 #define BL_FLOOR BL_FLOOR_P4_BETA
 #else

@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="theme-color" content="#f8f8f8">
 <title>安装口袋鱼缸</title>
-<meta name="description" content="Install Pocket Tank on a Waveshare ESP32-S3-Touch-AMOLED-1.8 from your browser. Nothing to download.">
+<meta name="description" content="在浏览器中把口袋鱼缸安装到微雪 ESP32 开发板，无需下载任何东西。">
 <link rel="canonical" href="https://pocketank.com/install/">
 <link rel="icon" href="https://stratobuilds.com/wp-content/uploads/2025/06/strato-builds-favicon-64.png" sizes="64x64">
 <link rel="apple-touch-icon" href="https://stratobuilds.com/wp-content/uploads/2025/06/strato-builds-favicon-64.png">
@@ -80,6 +80,8 @@
   esp-web-install-button button:hover { filter: brightness(.9); }
   /* the "start over" trigger: the same slot, the dark card's color, smaller */
   esp-web-install-button.fresh button { background: var(--dark); padding: 14px 20px; }
+  /* the fast update trigger: app + otadata only (the 7.5 MB model is left alone) */
+  esp-web-install-button.fast button { background: #2f6fed; padding: 14px 20px; }
   esp-web-install-button [slot="unsupported"], esp-web-install-button [slot="not-allowed"] {
     display: inline-block; font-size: 14px; font-weight: 500; color: var(--ink); background: rgba(255, 0, 0, .08);
     border-radius: 10px; padding: 14px 16px; max-width: 420px;
@@ -145,14 +147,22 @@
     </ol>
     <div class="install">
       <span class="meta" data-pickfirst hidden>请先在上方的选项中选择开发板。</span>
-      <esp-web-install-button manifest="{{MANIFEST}}">
+      <esp-web-install-button class="primary" manifest="{{MANIFEST}}">
         <button slot="activate">安装口袋鱼缸</button>
         <span slot="unsupported">此浏览器无法访问 USB 设备。请在电脑上使用 Chrome 或 Edge。</span>
         <span slot="not-allowed">请通过 https:// 打开本页面以安装。</span>
       </esp-web-install-button>
       <span class="meta">Chrome or Edge on a computer &middot; version <code data-version>{{VERSION}}</code></span>
     </div>
-    <p><b>要更新？</b>用同一个按钮即可。它绝不会清除你的鱼缸：鱼、名字、徽章、金币和装饰都会保留。</p>
+    <div class="install">
+      <esp-web-install-button class="fast" manifest="{{MANIFEST_UPDATE}}">
+        <button slot="activate">快速更新（只写程序，约 2.2 MB）</button>
+        <span slot="unsupported">此浏览器无法访问 USB 设备。请在电脑上使用 Chrome 或 Edge。</span>
+        <span slot="not-allowed">请通过 https:// 打开本页面以安装。</span>
+      </esp-web-install-button>
+      <span class="meta">仅用于<b>已经装过本版本</b>的板子：不重写 7.5 MB 的 AI 模型，存档同样保留。</span>
+    </div>
+    <p><b>要更新？</b>优先用上面的「快速更新」；它只写程序，快很多。第一次安装、换板或模型损坏时才用红色按钮全量安装。两者都不会清除你的鱼缸：鱼、名字、徽章、金币和装饰都会保留。</p>
     <p class="fine">即使是在更新，弹窗也会显示<em>安装</em>，这是正常的。如果屏幕是暗的，说明鱼缸在休眠：先用力按一下 <kbd>PWR</kbd> 唤醒它，否则它不会出现在列表里。</p>
   </section>
 
@@ -174,9 +184,7 @@
   <section class="card">
     <h2>支持哪些板子？</h2>
     <p><span class="pill">已支持</span></p>
-    <div data-supported>
-      <p><b>微雪 ESP32-S3-Touch-AMOLED-1.8</b>，V1 或 V2 版本。含屏幕和电池约 35 美元。</p>
-    </div>
+    <div data-supported>{{SUPPORTED}}</div>
     <p class="fine">其他板子目前还不能用。安装器也许能在这类板子上运行，但屏幕会一直黑着。</p>
   </section>
 
@@ -236,10 +244,11 @@
      manifest per board). With more than one, a picker comes first and points
      both buttons at the chosen board's manifests; the choice is remembered. */
   const BOARDS = {{BOARDS}};
-  const LABEL = { amoled18: '1.8 inch', round175c: '1.75 inch round', watch206: '2.06 inch watch', square216: '2.16 inch square' };
-  const NOTE = { amoled18: 'version V1 or V2. About $35 with the screen and a battery', round175c: 'the pendant: a round tank that fills the whole circle', watch206: 'the watch: a tall tank you can wear', square216: 'the square: the biggest screen, in a little white box' };
-  const installBtn = document.querySelector('esp-web-install-button:not(.fresh)');
+  const LABEL = { amoled18: '1.8 inch', round175c: '1.75 inch round', watch206: '2.06 inch watch', square216: '2.16 inch square', p4lcd35: '3.5 inch LCD' };
+  const NOTE = { amoled18: 'version V1 or V2. About $35 with the screen and a battery', round175c: 'the pendant: a round tank that fills the whole circle', watch206: 'the watch: a tall tank you can wear', square216: 'the square: the biggest screen, in a little white box', p4lcd35: 'the 3.5in landscape: ST7796 SPI glass, FT6336 touch' };
+  const installBtn = document.querySelector('esp-web-install-button.primary');
   const freshBtn = document.querySelector('esp-web-install-button.fresh');
+  const fastBtn = document.querySelector('esp-web-install-button.fast');
   /* The page may live on a different host than the firmware it installs (the
      site's copy points at the GitHub Pages manifest): show the version and
      build date of what the button will actually flash. */
@@ -259,6 +268,7 @@
     picked = b.id;
     installBtn.setAttribute('manifest', b.manifest);
     freshBtn.setAttribute('manifest', b.erase);
+    fastBtn.setAttribute('manifest', b.update || b.manifest);
     document.querySelectorAll('.boards button').forEach(e => e.setAttribute('aria-checked', e.dataset.id === b.id));
     document.querySelectorAll('esp-web-install-button').forEach(e => e.hidden = false);
     document.querySelectorAll('[data-pickfirst]').forEach(e => e.hidden = true);
@@ -274,7 +284,7 @@
        install at all - the pop-up says which board it is, and the picker
        moves to it. A tank before 0.3.9.3 tells neither: the version decides,
        as before. */
-  const WORDS = { amoled18: 'the 1.8 inch', round175c: 'the 1.75 inch round', watch206: 'the 2.06 inch watch', square216: 'the 2.16 inch square' };
+  const WORDS = { amoled18: 'the 1.8 inch', round175c: 'the 1.75 inch round', watch206: 'the 2.06 inch watch', square216: 'the 2.16 inch square', p4lcd35: 'the 3.5 inch LCD' };
   const boardsOf = info => { const p = String(info && info.name || '').split('|'); return { hw: p[1] || null, fw: p[2] || null }; };
   const overrides = {
     checkSameFirmware(manifest, info) {
@@ -292,6 +302,7 @@
   };
   installBtn.overrides = overrides;
   freshBtn.overrides = overrides;
+  fastBtn.overrides = overrides;
   if (BOARDS.length > 1) {
     const list = document.querySelector('.boards');
     for (const b of BOARDS) {
@@ -302,8 +313,8 @@
       list.appendChild(e);
     }
     document.querySelector('[data-pick]').hidden = false;
-    document.querySelector('[data-supported]').innerHTML = BOARDS.map(b =>
-      `<p><b>Waveshare ${b.name.replace(/^Waveshare /, '')}</b>, ${NOTE[b.id] || ''}.</p>`).join('');
+    /* The supported-board list is stamped at assembly: it names exactly
+       what this build carries (make_installer.py). */
     document.querySelectorAll('esp-web-install-button').forEach(e => e.hidden = true);
     document.querySelectorAll('[data-pickfirst]').forEach(e => e.hidden = false);
     stamp();

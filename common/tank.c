@@ -228,7 +228,61 @@ const char *const SHAPE_NAMES[SHAPE_N]     = { "CLASSIC", "SLENDER", "BULBOUS" }
 const char *const FINS_NAMES[FINS_N]       = { "CLASSIC", "VEIL", "SAIL" };
 const char *const PATTERN_NAMES[PATTERN_N] = { "BARS", "MASK", "EYE BAND", "SOLID" };
 const char *const GENE_NAMES[GENE_N]       = { "SHAPE", "FINS", "PATTERN", "BODY", "MARKINGS" };
+const char *const SPECIES_NAMES[SPECIES_N] = { "CLASSIC", "ANGLERFISH", "BUTTERFLYFISH", "WRASSE" };
 int tank_gene_values(int g) { return g == GENE_SHAPE ? SHAPE_N : g == GENE_FINS ? FINS_N : g == GENE_PATTERN ? PATTERN_N : LOOK_N; }
+
+/* species default looks (0.5, docs/next-features-2026-12-13.md): every species
+ * is a set of gene values; the three new ones use only existing shapes / fins /
+ * patterns and palette colours, so render needs no new art. The Anglerfish
+ * wears its lure + big eyes as an innate paragon part (tank_species_apply). */
+typedef struct {
+    uint8_t shape, fins, pattern, body, accent, evo; /* evo: one innate part (EVO_*), 0 = none */
+} species_look_t;
+static const species_look_t SPECIES_LOOK[SPECIES_N] = {
+    [SPECIES_CLASSIC]    = { SHAPE_CLASSIC,  FINS_CLASSIC, PATTERN_BARS,    0, 4, 0 }, /* body 0 = keep the preset's own colour */
+    [SPECIES_ANGLER]     = { SHAPE_BULBOUS,  FINS_CLASSIC, PATTERN_SOLID,   8, 0, EVO_LURE },
+    [SPECIES_BUTTERFLY]  = { SHAPE_CLASSIC,  FINS_VEIL,    PATTERN_EYEBAND, 4, 8, 0 },  /* a flat, broad body - the three new species have three distinct shapes */
+    [SPECIES_WRASSE]     = { SHAPE_SLENDER,  FINS_CLASSIC, PATTERN_BARS,    2, 7, 0 },
+};
+
+/* Give a fish its species' default look. `carried` is set from the shown genes
+ * by tank_make_fish AFTER this, so a species' hidden copies start as its own
+ * values (a growth mutation then has a same-species trait to surface). The
+ * ANGLER's lure is an innate part written into `evo`, so it shows from birth. */
+static void tank_species_apply(tank_t *t, int slot, int species) {
+    if (species < 0 || species >= SPECIES_N) species = SPECIES_CLASSIC;
+    fish_t *f = &t->fish[slot];
+    f->species = (uint8_t)species;
+    const species_look_t *lk = &SPECIES_LOOK[species];
+    f->shape = lk->shape; f->fins = lk->fins; f->pattern = lk->pattern;
+    if (species != SPECIES_CLASSIC) {
+        if (lk->body) f->color = LOOK_BODY[lk->body];   /* 0 = the preset's own colour */
+        f->accent = LOOK_ACCENT[lk->accent];
+        f->fin = tank_fin_for(f->color);
+        tank_clear_body(f); tank_clear_fin_len(f);
+        if (lk->evo) f->evo = lk->evo;                  /* the innate part (the lure) */
+    }
+}
+
+/* The shop asks a species' default look so the fry on offer draws as that
+ * species (and buy_fry applies the same). body/accent are LOOK indices. */
+void tank_species_look(int species, int *body, int *accent, int *shape, int *fins, int *pattern) {
+    if (species < SPECIES_CLASSIC || species >= SPECIES_N) species = SPECIES_CLASSIC;
+    const species_look_t *lk = &SPECIES_LOOK[species];
+    if (body) *body = lk->body;
+    if (accent) *accent = lk->accent;
+    if (shape) *shape = lk->shape;
+    if (fins) *fins = lk->fins;
+    if (pattern) *pattern = lk->pattern;
+}
+
+void tank_set_species(tank_t *t, int slot, int species) {
+    if (slot < 0 || slot >= N_FISH_MAX || species < 0 || species >= SPECIES_N) return;
+    tank_species_apply(t, slot, species);
+    /* the carried copies follow the shown genes of the new species, so a
+     * later growth mutation surfaces a same-species trait, not an old one */
+    for (int g = 0; g < GENE_N; g++) t->fish[slot].carried[g] = (uint8_t)tank_gene(&t->fish[slot], g);
+}
 
 /* heredity's stream: xorshift like rng, its own state (tank_t.gene_rng) */
 static uint32_t gene_xr(tank_t *t) {
@@ -384,6 +438,63 @@ void tank_set_gene(tank_t *t, int slot, int g, int v) {
 void tank_roll_carried(tank_t *t, int slot) {
     if (slot < 0 || slot >= N_FISH_MAX) return;
     for (int g = 0; g < GENE_N; g++) t->fish[slot].carried[g] = (uint8_t)gene_i(t, tank_gene_values(g));
+}
+
+/* GROWTH MUTATION (0.5, docs/next-features-2026-12-13.md). At each stage-up a
+ * fish may surface a trait it already carries: we swap a shown FORM gene with
+ * its carried copy (a family secret, never a brand-new value), at most two
+ * genes. Only SHAPE / FINS / PATTERN - colours and species stay put. The old
+ * shown value becomes the new carried copy, so nothing is lost. Heredity's own
+ * stream is used, so this never moves the main RNG or a seeded run's draws. */
+int tank_growth_mutate(tank_t *t, int slot, float chance) {
+    if (slot < 0 || slot >= N_FISH_MAX || chance <= 0) return 0;
+    if (gene_f(t) >= chance) return 0;
+    fish_t *f = &t->fish[slot];
+    static const int form[3] = { GENE_SHAPE, GENE_FINS, GENE_PATTERN };
+    /* pick up to two distinct form genes that would actually change */
+    int pick[3], np = 0;
+    for (int k = 0; k < 3; k++) if (f->carried[form[k]] != tank_gene(f, form[k])) pick[np++] = form[k];
+    if (!np) return 0;
+    /* shuffle the candidates on the gene stream, then take up to two */
+    int n = np > 2 ? 2 : np;
+    for (int i = 0; i < np; i++) {
+        int j = i + gene_i(t, np - i), tmp = pick[i]; pick[i] = pick[j]; pick[j] = tmp;
+    }
+    for (int i = 0; i < n; i++) {
+        int g = pick[i], shown = tank_gene(f, g), carried = f->carried[g];
+        tank_set_gene(t, slot, g, carried);         /* surface the hidden copy */
+        f->carried[g] = (uint8_t)shown;             /* the old shown value is now carried */
+        f->mutated = (uint8_t)(g + 1);              /* remember the last gene that changed */
+    }
+    return n;
+}
+
+/* BREED MUTATION ODDS (0.5): replaces the flat GENE_MUTATION. The chance a fry
+ * mutates is a base plus contributions from its parents (age, gene difference,
+ * neglect) and the tank (crowding, a fouled glass). Kept as a pure function of
+ * what the caller passes so it is testable and does not draw RNG. See the
+ * feature doc for the design; weights are a starting point, not tuned values. */
+float tank_breed_mutate_chance(const tank_t *t, const fish_t *pa, const fish_t *pb) {
+    float p = 0.05f;                                                 /* P_BASE */
+    if (pa) p += pa->stage >= STAGE_ELDER ? 0.02f : pa->stage >= STAGE_ADULT ? 0.01f : 0.0f;
+    if (pb) p += pb->stage >= STAGE_ELDER ? 0.02f : pb->stage >= STAGE_ADULT ? 0.01f : 0.0f;
+    if (pa && pb) {
+        int diff = 0;
+        if (pa->shape != pb->shape) diff++;
+        if (pa->fins != pb->fins) diff++;
+        if (pa->pattern != pb->pattern) diff++;
+        p += 0.01f * diff;
+        if (pa->color != pb->color || pa->accent != pb->accent) p += 0.01f;
+        if (pa->trust < 2 || pb->trust < 2) p += 0.02f;
+        if (pa->starve_flagged || pb->starve_flagged) p += 0.01f;
+    }
+    if (t) {
+        if (t->n_fish >= 5) p += 0.02f;
+        else if (t->n_fish == 4) p += 0.01f;
+        float cover = tank_algae_cover(t);
+        if (cover >= 0.10f && cover < ALGAE_DIRTY) p += 0.02f;   /* a fouled-but-breeding glass */
+    }
+    return clampf(p, 0.02f, 0.25f);
 }
 
 /* the trail (0.4): how much of the fish streams behind its body - a long
@@ -566,6 +677,7 @@ void tank_make_fish(tank_t *t, int slot, int preset, float sociable, float bold,
     f->sig = 0xffffffffu; f->ms_bits = 0; f->ms_seen = 0;
     f->color = p->color; f->fin = p->fin; f->accent = p->accent;
     f->parent_a = f->parent_b = -1;
+    f->species = SPECIES_CLASSIC;   /* 0.5: new fish start classic; a species is applied by the caller */
     f->shape = SHAPE_CLASSIC; f->fins = FINS_CLASSIC; f->pattern = PATTERN_BARS;
     tank_clear_body(f); tank_clear_fin_len(f); f->body_c[0] = f->body_c[1] = 0; f->finl_c[0] = f->finl_c[1] = f->finl_c[2] = 0;
     for (int g = 0; g < GENE_N; g++) f->carried[g] = (uint8_t)tank_gene(f, g);   /* nothing hidden until rolled or inherited */
@@ -656,6 +768,9 @@ int tank_add_fish(tank_t *t, int parent_a, int parent_b) {
        (the genes draw on theirs, so nothing else in a seeded run moves) */
     if (tank_randf(t, 0, 1) < 0.5f) { int x = ia; ia = ib; ib = x; pa = &t->fish[ia]; pb = &t->fish[ib]; }
     fish_t *f = &t->fish[slot];
+    /* species (0.5): a fry is its parents' kind (same-species breeding); the
+     * look below is still inherited gene by gene, not forced to a template. */
+    f->species = pa->species;   /* same-species breeding; no RNG draw (keeps heredity's stream exact) */
     int show[GENE_N], keep[GENE_N];
     bool show_b[GENE_N], show_c[GENE_N], keep_c[GENE_N];   /* whose copy is shown (b: parent b's), and was each copy the carried one */
     f->from_b = 0; f->from_carried = 0;
@@ -667,20 +782,42 @@ int tank_add_fish(tank_t *t, int parent_a, int parent_b) {
         if (gene_f(t) < 0.5f) { show[g] = va; keep[g] = vb; if (ca) f->from_carried |= 1u << g; show_b[g] = false; show_c[g] = ca; keep_c[g] = cb; }
         else { show[g] = vb; keep[g] = va; f->from_b |= 1u << g; if (cb) f->from_carried |= 1u << g; show_b[g] = true; show_c[g] = cb; keep_c[g] = ca; }
     }
-    /* a mutation: one gene shows a value neither parent shows - one neither
-       carries either, when one is left */
+    /* BREED MUTATION (0.5, docs/next-features-2026-12-13.md): unlike 0.4's
+     * "a value neither parent shows", a mutation now SURFACES a copy the fry
+     * already carries (a family secret), only within the species' existing
+     * values, at most two genes. The odds are dynamic - parents and tank,
+     * via tank_breed_mutate_chance - not the old flat GENE_MUTATION. */
     f->mutated = 0;
     bool force = t->mutate_next; t->mutate_next = false;
-    if (force || gene_f(t) < GENE_MUTATION) {
-        int g = gene_i(t, GENE_N), n = tank_gene_values(g), cand[LOOK_N], nc = 0;
-        int sa = tank_gene(pa, g), sb = tank_gene(pb, g);
-        for (int pass = 0; pass < 2 && !nc; pass++)
+    float mut_chance = tank_breed_mutate_chance(t, pa, pb);
+    if (force || gene_f(t) < mut_chance) {
+        int cand[GENE_N], nc = 0;
+        for (int g = 0; g < GENE_N; g++) {
+            if (keep[g] == show[g]) continue;         /* nothing hidden to surface */
+            /* surfacing a colour must not leave markings the body's colour */
+            if (g == GENE_ACCENT && LOOK_ACCENT[keep[g]] == LOOK_BODY[show[GENE_BODY]]) continue;
+            if (g == GENE_BODY && LOOK_BODY[keep[g]] == LOOK_ACCENT[show[GENE_ACCENT]]) continue;
+            cand[nc++] = g;
+        }
+        if (nc) {
+            /* one gene (mutated is a single gene id, kept for the badge, card
+             * and passport): surface the carried copy the fry arrived with. */
+            int g = cand[gene_i(t, nc)], sv = show[g];
+            show[g] = keep[g]; keep[g] = sv;
+            f->from_b &= ~(1u << g); f->from_carried |= 1u << g;
+            f->mutated = (uint8_t)(g + 1);
+        } else if (force) {
+            /* a forced mutation (the director's `arrive mutant`) must always
+             * happen: no hidden copy to surface, so fall back to a fresh value
+             * neither parent shows - 0.4's rule, kept for this guarantee. */
+            int g = gene_i(t, GENE_N), n = tank_gene_values(g), pool[LOOK_N], np = 0;
+            int sa = tank_gene(pa, g), sb = tank_gene(pb, g);
             for (int v = 0; v < n; v++)
-                if (v != sa && v != sb && (pass || (v != pa->carried[g] && v != pb->carried[g]))
-                    && !(g == GENE_ACCENT && LOOK_ACCENT[v] == LOOK_BODY[show[GENE_BODY]])   /* markings that match */
-                    && !(g == GENE_BODY && LOOK_BODY[v] == LOOK_ACCENT[show[GENE_ACCENT]]))  /* the body would vanish */
-                    cand[nc++] = v;
-        if (nc) { show[g] = cand[gene_i(t, nc)]; f->mutated = (uint8_t)(g + 1); f->from_carried &= ~(1u << g); }
+                if (v != sa && v != sb
+                    && !(g == GENE_ACCENT && LOOK_ACCENT[v] == LOOK_BODY[show[GENE_BODY]])
+                    && !(g == GENE_BODY && LOOK_BODY[v] == LOOK_ACCENT[show[GENE_ACCENT]])) pool[np++] = v;
+            if (np) { show[g] = pool[gene_i(t, np)]; f->mutated = (uint8_t)(g + 1); f->from_carried &= ~(1u << g); }
+        }
     }
     f->evo = 0; f->evo_offer = 0;
     tank_evo_family(t, f, pa, pb);                       /* (0.4.3) a paragon parent's part: one of its three, 3 times in 4 */

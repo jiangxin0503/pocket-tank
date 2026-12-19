@@ -215,6 +215,15 @@ static int c6_send(const c6_stage2_t *h, volatile int *pct, int32_t *code, uint3
         const uint32_t n = h->size - o < sizeof chunk ? h->size - o : sizeof chunk;
         if (esp_flash_read(NULL, chunk, C6_STAGE_OFFSET + sizeof *h + o, n) != ESP_OK) { ESP_LOGE(TAG, "c6: read failed at %lu", (unsigned long)o); return C6X_READ; }
         if ((e = eh_host_cp_ota_write(chunk, n)) != ESP_OK) { *code = e; *off = o;
+            /* A factory/old (1.x) CP answers the LAST chunk with an error even though it has taken the
+             * whole image - the same case c6_ho.h:408 handles for the automatic handover. The bench
+             * path used to bail here and never end/activate, leaving the C6 on its old firmware. Treat
+             * a failure on the final chunk (other than a real too-big / probation refusal) as written
+             * so the end+activate below can switch it. The old CP's own ota_end is what confirms it. */
+            if (o + n >= h->size && e != C6_ERR_INVALID_SIZE && e != C6_ERR_UNCONFIRMED) {
+                ESP_LOGW(TAG, "c6: last chunk %lu (0x%x) refused by an old CP - treating as written (as the handover does)", (unsigned long)o, (unsigned)e);
+                break;
+            }
             ESP_LOGE(TAG, "c6: write failed at %lu (0x%x)", (unsigned long)o, (unsigned)e); return C6X_CHUNK; }
         if (pct) *pct = (int)((uint64_t)(o + n) * 100 / h->size);
         vTaskDelay(1);                          /* the tank keeps drawing */

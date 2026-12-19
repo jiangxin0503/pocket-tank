@@ -62,6 +62,9 @@
 #if defined(TANK_TAB5_HW) && !defined(TOUCH_PORT_HOST)
 #define TOUCH_TAB5 1
 #endif
+#if defined(TANK_P4_LCD35) && !defined(TOUCH_PORT_HOST)
+#define TOUCH_LCD35 1
+#endif
 
 static const char *TAG = "touch";
 static esp_lcd_touch_handle_t s_tp;
@@ -281,6 +284,165 @@ static bool ft3168_read(uint16_t *x, uint16_t *y) {
     *x = lx; *y = ly;
     return pr.down;
 }
+#ifdef TOUCH_LCD35
+/* ---- the 3.5 inch board's FT6336 (2026-12-19): an FT5x06-register-family chip
+ * on the shared I2C bus (0x38), with its OWN reset (GPIO 29) and INT (50).
+ * One report: TD_STATUS at 0x02 (low nibble = points), the first point at
+ * 0x03..0x06 (x = 12 bits from 0x03's low nibble + 0x04, y likewise). The chip
+ * reports in its native PORTRAIT 320 x 480 frame; the panel is turned landscape
+ * by the display port's swap_xy, so the touch is swapped + mirrored to match
+ * (tx = 479 - y_raw, ty = x_raw). If taps land mirrored on the real glass,
+ * LCD35_TOUCH_FLIP below is the one knob to turn - no gesture code changes. ---- */
+static i2c_master_dev_handle_t s_ft6336;
+#define LCD35_TOUCH_FLIP 0       /* 0: as above; 1: tx = y_raw, ty = 479 - x_raw */
+#define FT_LIFT_US 150000
+static bool ft6336_init(void)
+{
+    /* Aligned with Waveshare's official BSP for THIS board:
+     * examples/arduino/libraries/Waveshare_LCD35/src/lcd35_touch.cpp.
+     * That driver deliberately drives NEITHER RST nor INT (its own comment)
+     * and writes NO config registers: the FT6336 powers up in free-run
+     * polling mode and raises TD_STATUS (0x02) on its own. Its board.h does
+     * not even define a touch RST pin. Our previous version pulled GPIO29
+     * low/high and wrote 9 Espressif-generic ft5x06 registers on boot; the
+     * official implementation does neither, so we remove both here. */
+    /* A soft reset (repeated flashing, watchdog, USB) does NOT power-cycle the
+     * touch chip - unlike a real power-on. It can come back from power-on fine
+     * yet stay unresponsive on the bus after a soft one (it was mid-poll when
+     * the ESP went down). The official BSP never drives TP_RST because it
+     * assumes a clean power-on; we do have soft resets here. So: probe first
+     * (the normal, official path), and only if that fails pulse the real
+     * TP_RST (GPIO29) and probe again. No config registers are written - the
+     * chip still runs in its own free-run polling mode, as the BSP wants. */
+    esp_err_t e = i2c_master_probe(board_i2c_bus(), I2C_ADDR_FT6336, 100);
+    if (e != ESP_OK) {
+        ESP_LOGW(TAG, "no FT6336 at 0x%02x (%s) - pulsing TP_RST GPIO%d and retrying",
+                 I2C_ADDR_FT6336, esp_err_to_name(e), P4_PIN_TP_RST);
+        gpio_config_t rst = { .pin_bit_mask = 1ULL << P4_PIN_TP_RST, .mode = GPIO_MODE_OUTPUT,
+                              .pull_up_en = GPIO_PULLUP_ENABLE, .pull_down_en = GPIO_PULLDOWN_DISABLE, .intr_type = GPIO_INTR_DISABLE };
+        gpio_config(&rst);
+        gpio_set_level(P4_PIN_TP_RST, 0);
+        vTaskDelay(pdMS_TO_TICKS(20));          /* FT6336 reset pulse: > 10 ms low */
+        gpio_set_level(P4_PIN_TP_RST, 1);
+        vTaskDelay(pdMS_TO_TICKS(300));         /* its power-on / init time before it answers I2C */
+        e = i2c_master_probe(board_i2c_bus(), I2C_ADDR_FT6336, 100);
+        ESP_LOGW(TAG, "FT6336 retry after RST: %s", e == ESP_OK ? "answered" : esp_err_to_name(e));
+    }
+    if (e != ESP_OK) {
+        ESP_LOGW(TAG, "no FT6336 at 0x%02x (even after RST)", I2C_ADDR_FT6336); return false;
+    }
+    i2c_device_config_t cfg = { .dev_addr_length = I2C_ADDR_BIT_LEN_7, .device_address = I2C_ADDR_FT6336, .scl_speed_hz = 100000 };
+    if (i2c_master_bus_add_device(board_i2c_bus(), &cfg, &s_ft6336) != ESP_OK) { s_ft6336 = NULL; return false; }
+
+    /* 0xA1 is LIB_VERSION_H (not a chip id): 0x30 is a normal value here. */
+    uint8_t reg = 0xA1, ver = 0;
+    i2c_master_transmit_receive(s_ft6336, &reg, 1, &ver, 1, 50);
+    ESP_LOGI(TAG, "FT6336 polling mode (Waveshare BSP) at 0x%02x, lib_ver 0x%02x: 320 x 480 portrait, mapped to 480 x 320 landscape",
+             I2C_ADDR_FT6336, ver);
+    return true;
+}
+/* director `touch ft`: raw FT6336 registers, 10 reads a second apart. Shows the
+ * chip id (0xA1, expect 0x79 for FT6336), the mode (0xA8), the gesture (0x01),
+ * TD_STATUS (0x02, low nibble = fingers) and the first point (0x03..0x06).
+ * If id reads 0x00 but probe() passed, the bus/clock is at fault, not the chip. */
+void touch_port_ft6336_dump(void)
+{
+    if (!s_ft6336) { ESP_LOGW(TAG, "no FT6336 handle"); return; }
+    for (int i = 0; i < 10; i++) {
+        uint8_t r_id = 0xA1, id = 0xFF;
+        uint8_t r_mode = 0xA8, mode = 0xFF;
+        uint8_t r_gest = 0x01, gest = 0xFF;
+        uint8_t st = 0xFF, d[4] = { 0 }, reg = 0x02;
+        esp_err_t e0 = i2c_master_transmit_receive(s_ft6336, &r_id, 1, &id, 1, 50);
+        i2c_master_transmit_receive(s_ft6336, &r_mode, 1, &mode, 1, 50);
+        i2c_master_transmit_receive(s_ft6336, &r_gest, 1, &gest, 1, 50);
+        esp_err_t e1 = i2c_master_transmit_receive(s_ft6336, &reg, 1, &st, 1, 50);
+        reg = 0x03;
+        esp_err_t e2 = i2c_master_transmit_receive(s_ft6336, &reg, 1, d, 4, 50);
+        ESP_LOGI(TAG, "ft6336: id %02x(%s) mode %02x gest %02x status %02x(%s) pt %02x %02x %02x %02x (%s)",
+                 id, esp_err_to_name(e0), mode, gest, st, esp_err_to_name(e1),
+                 d[0], d[1], d[2], d[3], esp_err_to_name(e2));
+        vTaskDelay(pdMS_TO_TICKS(500));
+    }
+}
+
+/* director `touch ftprobe`: return the chip to the bus at run time, no reflash.
+ * Scans 0x30..0x4F so a chip that came up on a different address is visible,
+ * pulses TP_RST, then re-inits (probe + add device) if 0x38 answers. */
+void touch_port_ft6336_rescan(void)
+{
+    ESP_LOGW(TAG, "ftprobe: s_ft6336 %s, scanning I2C 0x30..0x4F", s_ft6336 ? "present" : "NULL");
+    int found = 0;
+    for (int a = 0x30; a <= 0x4F; a++) {
+        if (i2c_master_probe(board_i2c_bus(), a, 30) == ESP_OK) {
+            ESP_LOGW(TAG, "ftprobe:   device at 0x%02x", a); found++;
+        }
+    }
+    if (!found) ESP_LOGW(TAG, "ftprobe:   no device in 0x30..0x4F");
+
+    i2c_master_bus_handle_t bus = board_i2c_bus();
+    if (i2c_master_probe(bus, I2C_ADDR_FT6336, 100) != ESP_OK) {
+        ESP_LOGW(TAG, "ftprobe: no 0x38 - pulsing TP_RST GPIO%d", P4_PIN_TP_RST);
+        gpio_config_t rst = { .pin_bit_mask = 1ULL << P4_PIN_TP_RST, .mode = GPIO_MODE_OUTPUT,
+                              .pull_up_en = GPIO_PULLUP_ENABLE, .pull_down_en = GPIO_PULLDOWN_DISABLE, .intr_type = GPIO_INTR_DISABLE };
+        gpio_config(&rst);
+        gpio_set_level(P4_PIN_TP_RST, 0); vTaskDelay(pdMS_TO_TICKS(20));
+        gpio_set_level(P4_PIN_TP_RST, 1); vTaskDelay(pdMS_TO_TICKS(300));
+    }
+    if (i2c_master_probe(bus, I2C_ADDR_FT6336, 100) == ESP_OK) {
+        if (s_ft6336) { ESP_LOGW(TAG, "ftprobe: 0x38 answered, handle already present - touch should work"); return; }
+        i2c_device_config_t cfg = { .dev_addr_length = I2C_ADDR_BIT_LEN_7, .device_address = I2C_ADDR_FT6336, .scl_speed_hz = 100000 };
+        esp_err_t e = i2c_master_bus_add_device(bus, &cfg, &s_ft6336);
+        ESP_LOGW(TAG, "ftprobe: 0x38 answered - add device %s", e == ESP_OK ? "OK, touch re-enabled" : esp_err_to_name(e));
+        if (e != ESP_OK) s_ft6336 = NULL;
+    } else {
+        ESP_LOGW(TAG, "ftprobe: 0x38 still silent after RST - the chip is off the bus (check the cable/power)");
+    }
+}
+
+static bool ft6336_read(uint16_t *x, uint16_t *y)
+{
+    static uint16_t lx, ly; static int64_t seen_us; static bool down;
+    int64_t now = esp_timer_get_time();
+    uint8_t reg = 0x02, st = 0;
+    if (i2c_master_transmit_receive(s_ft6336, &reg, 1, &st, 1, 20) == ESP_OK && (st & 0x0F)) {
+        uint8_t r = 0x03, d[4] = { 0 };
+        if (i2c_master_transmit_receive(s_ft6336, &r, 1, d, 4, 20) == ESP_OK) {
+            int rx = ((d[0] & 0x0F) << 8) | d[1];
+            int ry = ((d[2] & 0x0F) << 8) | d[3];
+            if (rx > 319) rx = 319;
+            if (ry > 479) ry = 479;
+            /* The panel is native 320x480 portrait; the display port rotates the
+             * landscape frame into it with s_rot (0..7). Undo that SAME rotation
+             * here so a tap lands on what is drawn; `turn madctl 0..7` moves both
+             * together. FT6336 reports portrait (rx col 0..319, ry row 0..479). */
+            int rot, gx, gy; bool on;
+            display_port_side_info(&rot, &gx, &gy, &on);
+            int px = rx, py = ry;               /* portrait (x col, y row) */
+            if (rot & 4) px = 319 - px;         /* the display's mirror, undone */
+            int wx, wy;                          /* landscape 480x320 coords */
+            switch (rot & 3) {
+                case 0: wx = py;       wy = 319 - px; break;   /* portrait->landscape inverse of display case 0 */
+                case 1: wx = 479 - py; wy = px;       break;
+                case 2: wx = 479 - py; wy = 319 - px; break;
+                default:wx = py;       wy = px;       break;
+            }
+#if LCD35_TOUCH_FLIP
+            wx = 479 - wx; wy = 319 - wy;       /* last resort if taps land upside down */
+#endif
+            /* the tank world is 448x368; the display port scaled it onto the
+             * 480x320 landscape - undo that so taps land on what is drawn */
+            lx = (uint16_t)(wx * TANK_W / LCD35_PANEL_W);
+            ly = (uint16_t)(wy * TANK_H / LCD35_PANEL_H);
+            if (!down) s_cst_gaps = 0;
+            seen_us = s_seen_us = now; down = true;
+        }
+    } else if (down && now - seen_us > FT_LIFT_US) down = false;
+    *x = lx; *y = ly;
+    return down;
+}
+#endif
+
 #ifdef TOUCH_P4
 /* ---- the home tank's GT911 (2026-10-12): status at 0x814E (bit 7 = a fresh
  * report, the low nibble = fingers), the first point at 0x8150 (x, y, 16-bit
@@ -398,6 +560,9 @@ static bool st712x_read(uint16_t *x, uint16_t *y) {
 #endif
 /* one read of the glass, whichever chip: true while a finger is down, in panel px */
 static bool panel_read(uint16_t *x, uint16_t *y) {
+#ifdef TOUCH_LCD35
+    if (s_ft6336) return ft6336_read(x, y);
+#endif
 #ifdef TOUCH_P4
     if (s_gt) return gt911_read(x, y);
 #endif
@@ -415,6 +580,9 @@ static bool panel_read(uint16_t *x, uint16_t *y) {
 }
 
 bool touch_port_init(void) {
+#ifdef TOUCH_LCD35
+    return ft6336_init();
+#endif
 #ifdef TOUCH_TAB5
     if (i2c_master_probe(board_i2c_bus(), I2C_ADDR_GT911_ALT, 50) != ESP_OK) return st712x_init();   /* no GT911 at 0x14: an ST712x panel */
 #endif
@@ -592,7 +760,7 @@ static void cal_point(float rx, float ry, float *tx, float *ty) {               
                                                          the finger lands ~19 px right and ~20 px low; rms 10 / 7 px, a finger's scatter */
     rx = (rx - CAL_T5_X_OFF) / CAL_T5_X_GAIN;
     ry = (ry - CAL_T5_Y_OFF) / CAL_T5_Y_GAIN;
-#elif defined(TOUCH_P4)
+#elif defined(TOUCH_P4) && !defined(TOUCH_LCD35)
     ry = (ry + CAL_P4_Y_OFF) / CAL_P4_Y_GAIN;
 #endif
     if (rx < 0) rx = 0;
@@ -606,6 +774,16 @@ static void cal_point(float rx, float ry, float *tx, float *ty) {               
 static int s_raw_x0 = TANK_W, s_raw_x1 = -1, s_raw_y0 = TANK_H, s_raw_y1 = -1;
 void touch_port_raw_seen(int *x0, int *x1, int *y0, int *y1) { *x0 = s_raw_x0; *x1 = s_raw_x1; *y0 = s_raw_y0; *y1 = s_raw_y1; }
 static void map_touch(uint16_t px, uint16_t py, float *tx, float *ty) {
+#ifdef TOUCH_LCD35
+    /* THE 3.5: ft6336_read() already maps the chip's portrait report into the
+     * final 448x368 tank frame (rot + 480x320 -> tank scale). It is NOT a raw
+     * panel coordinate like the other boards feed here. Running cal_point's
+     * bias/quarter on top rotated that correct point again: bench `touch log`
+     * showed raw 232,317 (inside the NEXT button) becoming press 130,222 ->
+     * "nothing". So this board's point is already final: pass it through. */
+    *tx = (float)px; *ty = (float)py;
+    return;
+#endif
     int ox, oy; display_port_frame_origin(&ox, &oy);  /* a panel bigger than the frame (the rectangle image on the watch): the frame's corner */
     int fx = (int)px - ox, fy = (int)py - oy;
     /* the raw report in tank space AS IF UPRIGHT: the calibration below is the
@@ -784,7 +962,13 @@ void touch_port_poll(tank_t *t) {
         }
         gen = t->roster_shift; seen = true;
     }
-#ifdef TOUCH_TAB5
+#ifdef TOUCH_LCD35
+    /* THE 3.5: touch_port_init() opened s_ft6336, NOT s_gt (that is the 10.1's
+     * GT911). Guarding on s_gt here made every poll return before panel_read(),
+     * so the chip reported fingers but the game never polled them -> no taps at
+     * all, while `touch ft` (which reads s_ft6336 directly) still saw them. */
+    if (!s_ft6336) return;
+#elif defined(TOUCH_TAB5)
     if (!s_gt && !s_st) return;
 #elif defined(TOUCH_P4)
     if (!s_gt) return;

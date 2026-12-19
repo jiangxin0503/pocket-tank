@@ -173,6 +173,28 @@
 #define P4_DSI_LDO_CHAN   3        /* LDO_VO3 feeds VDD_MIPI_DPHY (both boards) */
 #define P4_DSI_LDO_MV     2500
 
+#ifdef TANK_P4_LCD35
+/* ---- the 3.5 inch SPI board (Waveshare ESP32-P4-WIFI6-Touch-LCD-3.5, 2026-12-19) ----
+ * Sources: the official BSP component waveshare/esp32_p4_wifi6_touch_lcd_3_5
+ * 2.0.2 (bsp/esp32_p4_wifi6_touch_lcd_3_5/include/bsp/...h) and the sticker on
+ * the board. Same P4, same I2S, same C6 - but an SPI ST7796 instead of DSI,
+ * and the touch has its OWN reset (not shared with the LCD's). The 10.1's
+ * P4_PIN_I2C_SDA/SCL (7/8), I2S (13/12/10/9/11) and AMP_EN (53) apply here
+ * too; only the panel, its backlight and the touch differ. */
+#define P4_PIN_LCD_SPI_MOSI  20
+#define P4_PIN_LCD_SPI_CLK   21
+#define P4_PIN_LCD_SPI_CS    23
+#define P4_PIN_LCD_DC        26
+#undef  P4_PIN_LCD_BL                 /* the 10.1's 26 is this board's DC */
+#define P4_PIN_LCD_BL        28       /* backlight (LEDC PWM, 5 kHz, 10 bit) */
+#define P4_PIN_TP_RST        29
+#define P4_PIN_TP_INT        50
+#define LCD35_PANEL_W        480      /* landscape (the panel is 320 x 480 portrait, swapped in the driver) */
+#define LCD35_PANEL_H        320
+#define LCD35_SPI_PCLK_HZ    (80 * 1000 * 1000)
+#define I2C_ADDR_FT6336      0x38     /* FT5x06 register family */
+#endif
+
 /* ---- the 1.75 / 1.75-B (expander, RTC, SD slot): the 1.75C's panel otherwise ---- */
 #define B_PIN_LCD_RST     39
 #define B_PIN_TP_RST      40

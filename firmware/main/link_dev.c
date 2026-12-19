@@ -50,6 +50,10 @@ static const char *TAG = "link";
 static link_t *L;
 static bool s_on;                              /* the radio is up and the engine runs */
 static bool s_page;                            /* link mode's page is up (settings -> LINK) */
+#ifdef CONFIG_POCKET_TANK_NO_RADIO
+static bool s_noradio;                         /* NO_RADIO boards (the P4 3.5): LINK tapped, a note says there is no radio */
+static int  s_noradio_down;                    /* the press on that note (-1 none): it closes on the lift */
+#endif
 #ifdef CONFIG_POCKET_TANK_RADIO_HOSTED
 #include "radio_hosted.h"
 #include "esp_system.h"
@@ -89,7 +93,11 @@ static bool radio_start(void) { device_dirty_mask_for_radio(true); if (link_port
 static int radio_begin(void) { device_dirty_mask_for_radio(true); int r = link_port_begin(); if (r == LP_BEGIN_FAIL) device_dirty_mask_for_radio(false); return r; }
 static void begun(int r);                      /* below: the start's answer, on the tank task */
 #endif
-#ifdef CONFIG_POCKET_TANK_RADIO_HOSTED
+/* The C6 relay handover (writing our firmware into the C6, its cards, the restart) belongs to the big screens only:
+ * they have the link_note cards (TANK_P4) and a staged relay. The P4 3.5 has neither - its C6 ships with the stock
+ * esp-hosted slave - so hosted there means Wi-Fi + link only, and the handover stays a no-op. */
+#if defined(CONFIG_POCKET_TANK_RADIO_HOSTED) && defined(TANK_P4)
+#define PT_HOSTED_HANDOVER 1
 static void ho_poll(tank_t *t);                /* below: the radio chip's update (the one install) */
 static void ho_act(tank_t *t, int a);
 #endif
@@ -211,7 +219,7 @@ static void events(void) {
 }
 
 void link_dev_poll(tank_t *t) {
-#ifdef CONFIG_POCKET_TANK_RADIO_HOSTED
+#ifdef PT_HOSTED_HANDOVER
     ho_poll(t);                                /* the radio chip's update (the one install): before the engine exists, too */
 #endif
     if (!L || !G) { tank_link_tick(t, NULL); return; }   /* (no engine yet: only a boot's restore of fish that were away) */
@@ -348,7 +356,7 @@ static void radio_down_if_idle(void) {          /* nothing open, nothing out, no
         s_on = false; radio_stop(); ESP_LOGI(TAG, "link idle: the radio goes down");
     }
 }
-#ifdef CONFIG_POCKET_TANK_RADIO_HOSTED
+#ifdef PT_HOSTED_HANDOVER
 /* THE HANDOVER (the one install, 0.4.3; Strato 11-24 "automatic"): the staged relay goes into the C6 by itself, once,
  * when the tank has run a minute and nothing is on the glass (not in the boot's first seconds: the install page's
  * restarts and a keeper's first look come first). Only if it starts writing does a card take the glass: UPDATING
@@ -396,7 +404,7 @@ static void ho_poll(tank_t *t) {                /* the facts, every poll: c6_ho_
 }
 #endif
 bool link_dev_updating(void) {                  /* (M5) UPDATING YOUR DEVICE is up or the write is under way: no MY TANKS, no birth flow (main.c) */
-#ifdef CONFIG_POCKET_TANK_RADIO_HOSTED
+#ifdef PT_HOSTED_HANDOVER
     const int st = radio_hosted_handover_state(NULL);
     return st == HO_WRITING || st == HO_WRITTEN || (s_page && s_ln.card == LN_UPD);
 #else
@@ -404,7 +412,7 @@ bool link_dev_updating(void) {                  /* (M5) UPDATING YOUR DEVICE is 
 #endif
 }
 bool link_dev_busy(void) {                      /* the radio chip is being written: no sleep, no power-off now (main.c) */
-#ifdef CONFIG_POCKET_TANK_RADIO_HOSTED
+#ifdef PT_HOSTED_HANDOVER
     const int st = radio_hosted_handover_state(NULL);
     return st == HO_CHECKING || st == HO_WRITING || st == HO_WRITTEN || st == HO_ESCAPE;
 #else
@@ -413,7 +421,7 @@ bool link_dev_busy(void) {                      /* the radio chip is being writt
 }
 void link_dev_page_open(tank_t *t) {
     if (!ensure(t)) return;
-#ifdef CONFIG_POCKET_TANK_RADIO_HOSTED
+#ifdef PT_HOSTED_HANDOVER
     if (!s_on && home_net_ho_may(radio_hosted_owner())) { const int a = radio_hosted_ho_link(); if (a != C6A_LINK) { ho_act(t, a); return; } }   /* (c6_ho.h: the update first?
                                                    0.4.4: not while the station has the radio - LINK's own start is refused: DID NOT START) */
 #endif
@@ -430,7 +438,15 @@ static void link_page_begin(tank_t *t) {
     }
     ln_close(&s_ln);
 #else
-    if (!s_on && !radio_start()) return;
+    if (!s_on && !radio_start()) {
+#ifdef CONFIG_POCKET_TANK_NO_RADIO
+        /* No radio on this board (the P4 3.5): show a note instead of silently dropping back to the tank,
+           which looked like the LINK button did nothing. */
+        s_noradio = true; s_noradio_down = -1; s_page = true; render_link_leave();
+        ESP_LOGW(TAG, "LINK: this board has no radio - showing the note");
+#endif
+        return;
+    }
 #endif
     s_on = true; s_page = true; s_last_log = 0; s_page_quiet = now_ms();
     link_mode(L, true); render_link_leave();
@@ -438,6 +454,9 @@ static void link_page_begin(tank_t *t) {
 }
 void link_dev_page_close(void) {
     if (!s_page) return;
+#ifdef CONFIG_POCKET_TANK_NO_RADIO
+    if (s_noradio) { s_noradio = false; s_noradio_down = -1; s_page = false; render_link_leave(); ESP_LOGI(TAG, "LINK: the note closed"); return; }
+#endif
 #ifdef TANK_P4
     if (s_ln.card == LN_UPD) return;          /* (UPDATING YOUR DEVICE stays until the write ends) */
     if (s_ln.card != LN_NONE) {                /* a card, not link mode: nothing to take down (a start under way finishes, then goes down: begun) */
@@ -471,6 +490,17 @@ static void begun(int r) {
 }
 #endif
 int link_dev_touch(float x, float y, bool down, float dt) {
+#ifdef CONFIG_POCKET_TANK_NO_RADIO
+    if (s_noradio) {                            /* the no-radio note: OK / tap outside closes it, on the press's lift */
+        int hit = render_link_noradio_tap(x, y);
+        if (down) { if (s_noradio_down < 0) s_noradio_down = hit; }
+        else if (s_noradio_down >= 0) {
+            int was = s_noradio_down; s_noradio_down = -1;
+            if (was) { link_dev_page_close(); return LINK_UI_DONE; }
+        }
+        return LINK_UI_NONE;
+    }
+#endif
 #ifdef TANK_P4
     if (ln_card(&s_ln, s_page)) {              /* a card (STARTING / DID NOT START): OK or a tap outside closes it, on the press's lift */
         if (ln_touch(&s_ln, down, render_link_nostart_tap(x, y))) { link_dev_page_close(); return LINK_UI_DONE; }   /* (one card, one OK) */
@@ -526,6 +556,9 @@ bool link_dev_drift_hit(float x, float y) {
     return render_link_drift_hit(&v, x, y);
 }
 void link_dev_draw(uint16_t *fb, int stride, double clock) {
+#ifdef CONFIG_POCKET_TANK_NO_RADIO
+    if (s_noradio) { render_link_noradio(fb, stride); return; }
+#endif
 #ifdef TANK_P4
     if (ln_card(&s_ln, s_page)) {
         if (ln_held(&s_ln)) return;            /* (0.4.4) held back: the tank, nothing over it */
@@ -544,6 +577,9 @@ void link_dev_draw(uint16_t *fb, int stride, double clock) {
 }
 
 void link_dev_sleep(void) { s_page = false;
+#ifdef CONFIG_POCKET_TANK_NO_RADIO
+    s_noradio = false; s_noradio_down = -1;
+#endif
 #ifdef TANK_P4
     ln_sleep(&s_ln);
 #endif

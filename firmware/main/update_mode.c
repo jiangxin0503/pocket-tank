@@ -90,11 +90,9 @@ void update_mode_run(uint16_t *fb, int way_up) {
         esp_restart();
     }
     ESP_LOGI(TAG, "back to the tank");
-#ifdef CONFIG_POCKET_TANK_RADIO_HOSTED
+#if defined(CONFIG_POCKET_TANK_RADIO_HOSTED) && defined(TANK_P4)
     update_show_wait();                    /* (0.4.4) the station lets go first, up to 30 s: never a frozen glass without a word */
-#ifdef TANK_P4
     { extern void display_port_p4_turn_wait(void); display_port_p4_turn_wait(); }
-#endif
     if (fb) { render_update(fb, TANK_W, 0); display_port_flush(fb); }
 #endif
     net_port_off();

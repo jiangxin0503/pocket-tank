@@ -1,6 +1,9 @@
 set(SRCS main.c director.c brightness.c batlog.c codec_port.c advisor_llm_esp.c battery_port_axp2101.c imu_port_qmi8658.c
          update_mode.c model_trailer.c link_dev.c)
-if(NOT CONFIG_POCKET_TANK_P4)   # THE BLACK BOX and THE I2C BUS GUARD (0.4.3): the pocket boards only. The big screens have never run them (blackbox.h)
+if(NOT CONFIG_POCKET_TANK_P4 OR CONFIG_POCKET_TANK_P4_LCD35)
+    # THE BLACK BOX and THE I2C BUS GUARD: the pocket boards and the P4 3.5 inch. The 3.5 is a P4 chip, but it keeps
+    # the standard world and the pocket-style I2C/PMIC ports (no TANK_P4 macro), so blackbox.h declares the full
+    # API here. The DSI home screens keep only the RTC breadcrumb (blackbox_p4.c).
     list(APPEND SRCS blackbox.c blackbox_ring.c i2c_guard.c)
 else()                           # (0.4.4) the big screens: the breadcrumb alone, in RTC memory (blackbox_p4.c)
     list(APPEND SRCS blackbox_p4.c)
@@ -17,6 +20,8 @@ else()
 endif()
 if(CONFIG_POCKET_TANK_DISPLAY_SH8601)
     list(APPEND SRCS display_port_sh8601.c)
+elseif(CONFIG_POCKET_TANK_DISPLAY_ST7796)   # the P4 3.5 inch: SPI ST7796, 480x320 landscape, no PPA
+    list(APPEND SRCS display_port_st7796.c)
 elseif(CONFIG_POCKET_TANK_DISPLAY_JD9365)   # the P4's DSI panel (its own target: the component below is built there only)
     list(APPEND SRCS display_port_jd9365.c)
 else()
@@ -73,7 +78,8 @@ endif()
 # or --gc-sections drops it (ESP-IDF's "custom structure" recipe, app_image_format)
 target_link_libraries(${COMPONENT_LIB} INTERFACE "-u pt_board_marker")
 if(CONFIG_POCKET_TANK_RADIO_HOSTED)   # (0.4.3, 11-23) the hosted stack's big DMA buffers in PSRAM, not internal RAM (radio_mem.h)
-    target_link_libraries(${COMPONENT_LIB} INTERFACE "-Wl,--wrap=eh_host_port_dma_alloc_aligned" "-Wl,--wrap=eh_host_port_dma_alloc")
+    target_link_libraries(${COMPONENT_LIB} INTERFACE "-Wl,--wrap=eh_host_port_dma_alloc_aligned" "-Wl,--wrap=eh_host_port_dma_alloc"
+        "-Wl,--wrap=gdma_new_link_list")   # (12-19) put async_memcpy link items in PSRAM: P4 GDMA supports it; internal DMA RAM is exhausted
     # (0.4.4, docs/home-wifi-0.4.4.md) lwIP's start-up hands its sockets to the VFS whether or not anything uses them, and
     # that one call links the whole socket layer (~12 KB the 10.1's slot has not got). Nothing on a big screen opens a
     # socket (the time question is lwIP's raw UDP, net_port_esp.c): the call is a no-op there, and the layer stays out.
@@ -84,7 +90,7 @@ endif()
 # transaction calls wrapped (ESP-IDF build system, "wrapping functions"): the panic leaves its record, and every
 # transaction - ours and esp_lcd's touch drivers' - is counted by chip address and serialized by one lock
 # The pocket boards only, as the sources above
-if(NOT CONFIG_POCKET_TANK_P4)
+if(NOT CONFIG_POCKET_TANK_P4 OR CONFIG_POCKET_TANK_P4_LCD35)
     target_link_libraries(${COMPONENT_LIB} INTERFACE "-Wl,--wrap=esp_panic_handler"
         "-Wl,--wrap=i2c_master_transmit" "-Wl,--wrap=i2c_master_multi_buffer_transmit" "-Wl,--wrap=i2c_master_transmit_receive"
         "-Wl,--wrap=i2c_master_receive" "-Wl,--wrap=i2c_master_probe" "-Wl,--wrap=i2c_master_bus_add_device" "-Wl,--wrap=i2c_master_bus_rm_device")
@@ -92,7 +98,7 @@ endif()
 # THE I2C FAULT (0.4.4, docs/i2c-044-bench.md): director `i2cfault` holds a bus line low, as a stuck chip does. A bench
 # build's only (-DPT_I2C_FAULT=1, the cache variable in ../CMakeLists.txt); never in a release image - it says BENCH BUILD
 # at boot, and the release packers refuse an image holding its "i2cfault:" lines
-if(NOT CONFIG_POCKET_TANK_P4 AND PT_I2C_FAULT)
+if((NOT CONFIG_POCKET_TANK_P4 OR CONFIG_POCKET_TANK_P4_LCD35) AND PT_I2C_FAULT)
     target_compile_definitions(${COMPONENT_LIB} PRIVATE PT_I2C_FAULT=1)
     message(WARNING "pocket-tank: PT_I2C_FAULT=1 - director i2cfault built in (a bench build, not for release)")
 endif()

@@ -111,7 +111,7 @@ static int s_dt_n60, s_dt_n100;        /* ... and how many took over 60 / 100 ms
 #define PWR_SENSE ((gpio_num_t)board_pwr_sense_pin())   /* the round board and the watch: a line that is high while the PWR key is down */
 static bool pwr_sensed(void) { return board_pwr_sense_pin() >= 0; }
 static bool pwr_sense_down(void) { return pwr_sensed() && gpio_get_level(PWR_SENSE); }
-#if CONFIG_POCKET_TANK_DISPLAY_SH8601 || CONFIG_POCKET_TANK_DISPLAY_JD9365
+#if CONFIG_POCKET_TANK_DISPLAY_SH8601 || CONFIG_POCKET_TANK_DISPLAY_JD9365 || CONFIG_POCKET_TANK_DISPLAY_ST7796
 extern i2c_master_bus_handle_t board_i2c_bus(void);
 #else
 static i2c_master_bus_handle_t board_i2c_bus(void) { return NULL; }
@@ -582,7 +582,7 @@ static void net_clock_boot(uint16_t *fb) {  /* before the tank exists: the radio
                                                 another way from the tank that followed it): a ROTATION lock as kept, else the IMU's, live */
         do {                                 /* the page until the worker is done - no time limit: the tank never shares the panel */
             display_port_set_quarter((uq & UPD_WAY_FIXED) ? (uq & 3) : imu_port_quarter());
-#ifdef CONFIG_POCKET_TANK_RADIO_HOSTED
+#if defined(CONFIG_POCKET_TANK_RADIO_HOSTED) && defined(TANK_P4)
             { char line[48]; net_time_look_line(line, sizeof line); render_clock_sync_line(fb, TANK_W, (esp_timer_get_time() - t0) / 1e6f, line); }
 #else
             render_clock_sync(fb, TANK_W, (esp_timer_get_time() - t0) / 1e6f);
@@ -613,7 +613,11 @@ static void net_clock_boot(uint16_t *fb) {  /* before the tank exists: the radio
                 ESP_LOGI(TAG, "clock: the page says %s", say);
                 const int64_t t1 = esp_timer_get_time();
                 while (esp_timer_get_time() - t1 < HOME_NET_END_MS * 1000LL) {
+#if defined(TANK_P4)
                     render_clock_sync_line(fb, TANK_W, (esp_timer_get_time() - t0) / 1e6f, say);
+#else
+                    render_clock_sync(fb, TANK_W, (esp_timer_get_time() - t0) / 1e6f);
+#endif
                     display_port_flush(fb);
                     vTaskDelay(pdMS_TO_TICKS(40));
 #ifdef TANK_P4

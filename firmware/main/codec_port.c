@@ -67,7 +67,8 @@ bool codec_port_init(i2c_master_bus_handle_t bus) {
     if (!bus) return false;
     if (i2c_master_probe(bus, 0x10, 50) != ESP_OK) { ESP_LOGW(TAG, "no ES8388 at 0x10"); return false; }
     s_addr = 0x10;
-    i2c_device_config_t cfg = { .dev_addr_length = I2C_ADDR_BIT_LEN_7, .device_address = s_addr, .scl_speed_hz = 400000 };
+    i2c_device_config_t cfg = { .dev_addr_length = I2C_ADDR_BIT_LEN_7, .device_address = s_addr, .scl_speed_hz = 100000   /* BSP default 100 kHz: shared bus with touch/PMIC */
+ };
     if (i2c_master_bus_add_device(bus, &cfg, &s_dev) != ESP_OK) return false;
     codec_port_down();
     codec_port_dump();
@@ -149,7 +150,8 @@ bool codec_port_init(i2c_master_bus_handle_t bus) {
     for (int a = 0x18; a <= 0x19; a++)                /* 0011 00x, x = the CE pin */
         if (i2c_master_probe(bus, a, 50) == ESP_OK) { s_addr = a; break; }
     if (!s_addr) { ESP_LOGW(TAG, "no ES8311 at 0x18/0x19"); return false; }
-    i2c_device_config_t cfg = { .dev_addr_length = I2C_ADDR_BIT_LEN_7, .device_address = s_addr, .scl_speed_hz = 400000 };
+    i2c_device_config_t cfg = { .dev_addr_length = I2C_ADDR_BIT_LEN_7, .device_address = s_addr, .scl_speed_hz = 100000   /* BSP default 100 kHz: shared bus with touch/PMIC */
+ };
     if (i2c_master_bus_add_device(bus, &cfg, &s_dev) != ESP_OK) return false;
     uint8_t before = 0; rd(0x0D, &before);
     /* full power-down: state machine off + all blocks in reset (0x00 = the
@@ -167,7 +169,8 @@ bool codec_port_init(i2c_master_bus_handle_t bus) {
    clock gated, then the chip's own power-down */
 bool codec_port_mic_adc_down(i2c_master_bus_handle_t bus, uint8_t addr) {
     if (!bus || !addr || i2c_master_probe(bus, addr, 50) != ESP_OK) return false;
-    i2c_device_config_t cfg = { .dev_addr_length = I2C_ADDR_BIT_LEN_7, .device_address = addr, .scl_speed_hz = 400000 };
+    i2c_device_config_t cfg = { .dev_addr_length = I2C_ADDR_BIT_LEN_7, .device_address = addr, .scl_speed_hz = 100000   /* BSP default 100 kHz: shared bus with touch/PMIC */
+ };
     i2c_master_dev_handle_t dev;
     if (i2c_master_bus_add_device(bus, &cfg, &dev) != ESP_OK) return false;
     static const uint8_t seq[][2] = {

@@ -1603,6 +1603,10 @@ enum { LIB_TAP_NONE, LIB_TAP_BACK, LIB_TAP_PREV, LIB_TAP_NEXT, LIB_TAP_ROW0 = 10
 void render_library_set_page(int page, int pages);   /* (0.4.2) the pager under the rows: page 1.., of pages */
 /* a locked row's note (J6): what the tank is and who has it for now, over the library; OK closes it */
 void render_library_note(uint16_t *fb, int stride);
+/* LINK on a board with no radio at all (CONFIG_POCKET_TANK_NO_RADIO, e.g. the P4 3.5): tapping LINK shows this note
+   instead of silently dropping back to the tank. OK or a tap outside closes it. */
+void render_link_noradio(uint16_t *fb, int stride);
+int  render_link_noradio_tap(float x, float y);              /* 0 none, non-zero closes the note */
 /* THE LINK DID NOT START (0.4.3, the big screens only: render_big.c): link mode's page when the radio can't start */
 void render_link_nostart(uint16_t *fb, int stride);
 int  render_link_nostart_tap(float x, float y);                   /* LNOTE_TAP_* */

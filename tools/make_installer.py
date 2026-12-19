@@ -13,8 +13,11 @@ bundle into ONE static folder that any HTTPS host can serve as-is:
                             which no part touches) carries on after an update
         manifest-erase.json the same parts behind the "start over" button:
                             ESP Web Tools' erase question first
-        manifest-<board>.json, manifest-<board>-erase.json
-                            the same pair for each other board built
+        manifest-update.json app + otadata only: the fast path for an already
+                            installed board (model + NVS save untouched)
+        manifest-<board>.json, manifest-<board>-erase.json,
+        manifest-<board>-update.json
+                            the same set for each other board built
                             (--board-build; 2026-10-02, 0.3.0 ships three):
                             the 1.8 keeps the plain names every page
                             already points at
@@ -42,7 +45,7 @@ Web Serial needs a secure context: serve the folder over HTTPS (or from
 http://localhost for a local check: `python3 -m http.server -d installer/dist`)."""
 import argparse, datetime, hashlib, json, os, re, shutil, struct, subprocess, sys, tempfile
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from pt_boards import BOARDS, board_of_image, name_of, build_of_image, check_release_image, refuse_bench_image
+from pt_boards import BOARDS, P4_BOARDS, board_of_image, name_of, build_of_image, check_release_image, refuse_bench_image
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DEFAULT_BUILD = os.path.expanduser("~/.cache/pocket-tank/fw-build")
@@ -125,6 +128,32 @@ BOARD_CHECK_EDITS = [
 ]
 
 
+# ESP Web Tools 10.5.2 (the P4 rev3.x-capable kernel) ships an UNMINIFIED, modular
+# dist. The same "keep the tank" edit, on its own install-dialog: both entry
+# buttons (Install / fresh) would start an ERASING install when the manifest has
+# no erase prompt; route them through never_erase instead. The third
+# this._startInstall(!0) is the ASK_ERASE dialog's confirm - left as-is on purpose.
+NEVER_ERASE_1052_OLD = 'this._manifest.new_install_prompt_erase?this._state="ASK_ERASE":this._startInstall(!0)'
+NEVER_ERASE_1052_NEW = 'this._manifest.new_install_prompt_erase?this._state="ASK_ERASE":this._startInstall(!this._manifest.never_erase)'
+
+
+def patch_dialog_1052(vendor_dir):
+    """patch the 10.5.2 modular install-dialog so never_erase works; return (rel path, tag)"""
+    import glob
+    names = glob.glob(os.path.join(vendor_dir, "web", "install-dialog*.js"))
+    if len(names) != 1:
+        sys.exit(f"{vendor_dir}/web: expected one install-dialog*.js, found {names}")
+    path = names[0]
+    js = open(path).read()
+    n = js.count(NEVER_ERASE_1052_OLD)
+    if n != 2:
+        sys.exit(f"{path}: the erase-click handler occurs {n} times, expected 2 - ESP Web Tools "
+                 "changed; re-check the never_erase patch before shipping")
+    js = js.replace(NEVER_ERASE_1052_OLD, NEVER_ERASE_1052_NEW)
+    open(path, "w").write(js)
+    return "web/" + os.path.basename(path), hashlib.sha1(js.encode()).hexdigest()[:8]
+
+
 def patch_dialog(vendor_dir, new_bundle=False):
     """apply the never_erase edit to the copied install dialog bundle"""
     names = [n for n in os.listdir(vendor_dir) if n.startswith("install-dialog") and n.endswith(".js")]
@@ -172,6 +201,17 @@ def model_trailer_offset():
 # 0x9000..0xF000 would overwrite it. So the build fails on either, reading the
 # partition table the page actually ships.
 NVS_OFFSET, NVS_SIZE = 0x9000, 0x6000
+
+# The Chinese page's "which boards" section (installer/index.zh.html {{SUPPORTED}}).
+# Filled from the boards actually in this build, so a single-board page never
+# claims to support another glass (the P4 3.5 page in particular).
+ZH_BOARD_NOTES = {
+    "amoled18":  "，1.8 寸 AMOLED。",
+    "round175c": "，1.75 寸圆屏。",
+    "watch206":  "，2.06 寸手表屏。",
+    "square216": "，2.16 寸方屏。",
+    "p4lcd35":   "，3.5 寸横屏（ST7796 SPI 屏 + FT6336 触摸）。",
+}
 
 
 def check_nvs_untouched(parts, ptable):
@@ -238,6 +278,10 @@ def main():
     ap.add_argument("--lang", choices=["en", "zh"], default="en",
                     help="page language: zh uses installer/index.zh.html (the localized template); "
                          "en (default) uses installer/index.html. Both are templates filled at build time.")
+    ap.add_argument("--vendor", default="esp-web-tools",
+                    help="the vendored ESP Web Tools kernel folder under installer/vendor/. "
+                         "Use esp-web-tools-10.5.2 for the ESP32-P4 (rev3.x needs esptool-js 0.7); "
+                         "the default 10.4.0 cannot initialize a P4 rev3.")
     a = ap.parse_args()
 
     def build_parts(build_dir):
@@ -275,17 +319,23 @@ def main():
     builds = {}                                   # board id -> parts, from each image's own marker
     for d in [a.build_dir] + a.board_build:
         parts = build_parts(d)
-        board = board_of_image(next(src for _, src, pub in parts if pub == "pocket_tank.bin"))
-        check_release_image(next(src for _, src, pub in parts if pub == "pocket_tank.bin"))   # (0.4.4: no bench build, no stock I2C driver)
+        app_img = next(src for _, src, pub in parts if pub == "pocket_tank.bin")
+        board = board_of_image(app_img)
+        check_release_image(app_img, board)   # (0.4.4: no bench build, no stock I2C driver; P4: no S3-only I2C patch)
         if board in builds:
             sys.exit(f"{d}: a second build for {board}")
         builds[board] = parts
-    if "amoled18" not in builds:
-        sys.exit("no 1.8 build: manifest.json (the name every install page points at) is the 1.8's")
+    if not builds:
+        sys.exit("no build given: nothing to ship")
     order = [b[0] for b in BOARDS if b[0] in builds]
+    # The primary board owns the plain manifest.json / manifest-erase.json names
+    # that every install page's button points at. Prefer the 1.8 in a multi-board
+    # bundle (legacy pages assume it); with a single non-1.8 board (square216
+    # only, 0.5.0-zh) that board is primary and gets the plain names.
+    primary = "amoled18" if "amoled18" in builds else order[0]
 
-    app18 = next(src for _, src, pub in builds["amoled18"] if pub == "pocket_tank.bin")
-    version = a.version or release_version(build_of_image(app18))   # the page's line: the 1.8's
+    app_primary = next(src for _, src, pub in builds[primary] if pub == "pocket_tank.bin")
+    version = a.version or release_version(build_of_image(app_primary))  # the page's line: the primary board's
     date = datetime.date.today().isoformat()
     out = a.out
     if os.path.isdir(out):
@@ -302,20 +352,27 @@ def main():
             published[pub] = digest
         return pub
     board_files = {b: [(off, publish(src, pub, b), src) for off, src, pub in builds[b]] for b in order}
-    total = sum(os.path.getsize(src) for _, _, src in board_files["amoled18"])
+    total = sum(os.path.getsize(src) for _, _, src in board_files[primary])
     shutil.copytree(os.path.join(ROOT, "installer", "vendor"), os.path.join(out, "vendor"))
-    dialog, tag = patch_dialog(os.path.join(out, "vendor", "esp-web-tools"))
+    vendor_src = os.path.join(out, "vendor", a.vendor)
+    if not os.path.isdir(vendor_src):
+        sys.exit(f"no vendored kernel at installer/vendor/{a.vendor}")
+    if "10.5" in a.vendor:      # the modular, P4-capable kernel: its own never_erase patch
+        dialog, tag = patch_dialog_1052(vendor_src)
+        vendor = f"vendor/esp-web-tools-1052-{tag}"
+    else:                       # the 10.4.0 minified bundle (S3 boards)
+        dialog, tag = patch_dialog(vendor_src)
+        vendor = f"vendor/esp-web-tools-{tag}"
     # The bundle's file names are content hashes of the PRISTINE vendor, and
     # hosts serve .js with a year's max-age: a patched dialog under the old
     # path stays the old, erasing one in every CDN and browser cache (it
     # happened, 2026-09-18). So the folder carries the patched dialog's hash -
     # the imports inside are relative, a new folder is a new URL for all of it.
-    vendor = f"vendor/esp-web-tools-{tag}"
-    os.rename(os.path.join(out, "vendor", "esp-web-tools"), os.path.join(out, vendor))
+    os.rename(vendor_src, os.path.join(out, vendor))
 
     page_boards = []                         # what the page's board picker offers, in BOARDS order
     for b in order:
-        build = {"chipFamily": "ESP32-S3",
+        build = {"chipFamily": "ESP32-P4" if b in P4_BOARDS else "ESP32-S3",
                  "parts": [{"path": f"firmware/{pub}", "offset": off} for off, pub, _ in board_files[b]]}
         manifest = {
             "name": "Pocket Tank",
@@ -327,14 +384,25 @@ def main():
                                                  # tank on the board (NVS) survives; a blank board boots fresh
             "builds": [build],
         }
-        stem = "manifest" if b == "amoled18" else f"manifest-{b}"
+        stem = "manifest" if b == primary else f"manifest-{b}"
         json.dump(manifest, open(os.path.join(out, f"{stem}.json"), "w"), indent=2)
         erase = dict(manifest, name="Pocket Tank (fresh)", new_install_prompt_erase=True)
         del erase["never_erase"]                 # the "start over" button: the dialog asks, checkbox off by default
         json.dump(erase, open(os.path.join(out, f"{stem}-erase.json"), "w"), indent=2)
+        # Fast update: app + otadata only. The 7.5 MB model and the NVS save are
+        # already on an installed board and are left untouched. Browser Web
+        # Serial stays at 115200, so dropping 9.76 MB -> 2.17 MB is the single
+        # biggest speedup available without changing the vendored kernel.
+        update_parts = [{"path": f"firmware/{pub}", "offset": off}
+                        for off, pub, src in board_files[b]
+                        if os.path.basename(src) in ("pocket_tank.bin", "ota_data_initial.bin")]
+        update = dict(manifest, name="Pocket Tank (quick update)", update_only=True,
+                      builds=[{"chipFamily": build["chipFamily"], "parts": update_parts}])
+        json.dump(update, open(os.path.join(out, f"{stem}-update.json"), "w"), indent=2)
         page_boards.append({"id": b, "name": name_of(b),
                             "manifest": a.manifest_url.replace("manifest.json", f"{stem}.json"),
-                            "erase": a.manifest_url.replace("manifest.json", f"{stem}-erase.json")})
+                            "erase": a.manifest_url.replace("manifest.json", f"{stem}-erase.json"),
+                            "update": a.manifest_url.replace("manifest.json", f"{stem}-update.json")})
     # Apache / LiteSpeed hosts sometimes refuse .bin or serve .json as text;
     # harmless elsewhere. The page itself must never come out of a host's
     # page cache: it names the vendor folder, and a stale page is a stale
@@ -349,20 +417,31 @@ def main():
     page = open(os.path.join(ROOT, "installer", page_name), encoding="utf-8").read()
     page = page.replace("{{VERSION}}", version).replace("{{DATE}}", date)
     page = page.replace("{{TOTAL_MB}}", f"{total / 1e6:.1f}")
+    # 10.5.2 is a modular npm dist: the root install-button.js uses bare imports
+    # ("./connect") that a browser cannot resolve (404) -> the custom element
+    # never registers and the page shows BOTH the button and the "unsupported"
+    # slots. The browser-ready bundle is under web/, and it imports the patched
+    # dialog. The 10.4.0 minified bundle lives at the root, so keep that path.
+    vendor_js = f"{vendor}/web" if "10.5" in a.vendor else vendor
+    page = page.replace("{{VENDOR}}/install-button.js", f"{vendor_js}/install-button.js")
     page = page.replace("{{VENDOR}}", vendor)
     page = page.replace("{{MANIFEST}}", a.manifest_url)
     page = page.replace("{{MANIFEST_ERASE}}", a.manifest_url.replace("manifest.json", "manifest-erase.json"))
+    page = page.replace("{{MANIFEST_UPDATE}}", a.manifest_url.replace("manifest.json", "manifest-update.json"))
     page = page.replace("{{BOARDS}}", json.dumps(page_boards))
+    page = page.replace("{{SUPPORTED}}", "".join(
+        f"<p><b>微雪 {name_of(b).replace('Waveshare ', '')}</b>{ZH_BOARD_NOTES.get(b, '。')}</p>"
+        for b in order))
     open(os.path.join(out, "index.html"), "w").write(page)
     open(os.path.join(out, ".nojekyll"), "w").close()   # GitHub Pages: serve the folder as-is
 
     print(f"installer -> {out}  (version {version}, {date}; manifest {a.manifest_url}; "
           f"page {page_name}; never_erase patch in {vendor}/{dialog})")
     for b in order:
-        print(f"  {b} ({'manifest' if b == 'amoled18' else 'manifest-' + b}.json):")
+        print(f"  {b} ({'manifest' if b == primary else 'manifest-' + b}.json):")
         for off, pub, src in board_files[b]:
             print(f"    0x{off:06x}  {os.path.getsize(src):>9,} B  {pub}")
-    print(f"  {total:,} B to flash (the 1.8)")
+    print(f"  {total:,} B to flash ({name_of(primary)})")
 
 
 if __name__ == "__main__":

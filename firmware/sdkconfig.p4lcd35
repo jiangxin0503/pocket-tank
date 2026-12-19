@@ -1,0 +1,22 @@
+# The P4 3.5 inch SPI board (Waveshare ESP32-P4-WIFI6-Touch-LCD-3.5, 2026-12-19):
+# on top of sdkconfig.defaults AND sdkconfig.p4 (the P4's chip, PSRAM, console and ports),
+# with ESP-IDF 5.5. Build with:
+#   idf.py -B <dir> -DIDF_TARGET=esp32p4 -DPT_ZH=1 -DSDKCONFIG=<dir>/sdkconfig \
+#     -DSDKCONFIG_DEFAULTS="sdkconfig.defaults;sdkconfig.p4;sdkconfig.p4lcd35" build
+# (-DPT_ZH=1 is required for the Chinese UI; without it the app is English.)
+# The panel is an SPI ST7796 (not the 10.1's MIPI-DSI JD9365). The world stays the standard
+# 448x368 and the display port scales it onto the 480x320 glass; no PPA. The board sticker
+# says 16 MB flash (the 10.1's config asks for 32), 32 MB PSRAM. docs/board-p4-lcd35.md has
+# the sources and the remaining unknowns.
+
+# THIS board's flash is 16 MB - the 10.1's 32 MB setting must not leak through.
+CONFIG_ESPTOOLPY_FLASHSIZE_16MB=y
+CONFIG_ESPTOOLPY_FLASHSIZE="16MB"
+CONFIG_ESPTOOLPY_FLASHSIZE_32MB=n
+
+CONFIG_POCKET_TANK_P4_LCD35=y
+CONFIG_POCKET_TANK_DISPLAY_JD9365=n
+CONFIG_POCKET_TANK_DISPLAY_ST7796=y
+# FT6336 is an FT5x06 register-family chip: the shared touch port reads it with the same
+# driver as the others, branch selected by TANK_P4_LCD35 inside touch_port_ft3168.c.
+CONFIG_POCKET_TANK_TOUCH_FT3168=y

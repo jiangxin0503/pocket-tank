@@ -28,7 +28,10 @@ static const char *TAG = "audio";
 #define PIN_I2S_WS    29
 #define PIN_I2S_DOUT  26
 #define PIN_AMP_EN    GPIO_NUM_NC
-#elif defined(TANK_P4)         /* the P4 home tank (2026-10-12): its own codec pins and amp enable (board_pins.h) */
+#elif defined(TANK_P4) || defined(TANK_P4_LCD35)   /* the P4 family: its own codec pins and amp enable (board_pins.h).
+   * The 3.5 inch SPI board must use these too: falling into the #else below set I2S DOUT to GPIO 8, which is
+   * this board's I2C SCL. The audio init then pulled SCL low and poisoned the shared I2C bus into INVALID_STATE
+   * (touch/PMIC/codec all dead). Waveshare's BSP uses MCLK 13 / BCLK 12 / DOUT 9 / AMP 53 - exactly these. */
 #define PIN_I2S_MCLK  P4_PIN_I2S_MCLK
 #define PIN_I2S_BCLK  P4_PIN_I2S_BCLK
 #define PIN_I2S_WS    P4_PIN_I2S_WS

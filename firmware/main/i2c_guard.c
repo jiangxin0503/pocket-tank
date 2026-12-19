@@ -95,6 +95,29 @@ static int pmic_read(void) {
     return s_bus && __real_i2c_master_probe(s_bus, 0x34, 20) == ESP_OK;   /* (before the PMIC's own device is made: boot) */
 }
 
+/* Software bus clear from the GPIOs themselves: nine SCL pulses while a slave holds SDA low, then a STOP.
+ * The boot clear (i2c_guard_boot_clear) uses the same sequence; factored out so a RUNTIME recovery can use it too.
+ * Needed on P4 (IDF 5.5.7 stock driver): its i2c_master_bus_reset "clear bus failed" leaves SCL held low forever,
+ * and the patched driver's i2c_master_bus_pt_soft_clear is a 5.4.1-only function we cannot link here. Re-take the
+ * pins as open-drain GPIO (the I2C peripheral had them), clock, STOP, then the caller re-inits the bus if needed. */
+static bool soft_clear_locked(void) {
+    if (s_sda < 0 || s_scl < 0) return false;
+    gpio_config_t io = { .pin_bit_mask = (1ULL << s_sda) | (1ULL << s_scl),
+                         .mode = GPIO_MODE_INPUT_OUTPUT_OD, .pull_up_en = GPIO_PULLUP_ENABLE };
+    gpio_config(&io);
+    gpio_set_level(s_scl, 1); gpio_set_level(s_sda, 1); esp_rom_delay_us(10);
+    if (gpio_get_level(s_scl)) return true;          /* SCL already free: nothing to clock out */
+    gpio_set_level(s_scl, 0); esp_rom_delay_us(5);
+    for (int i = 0; i < 9 && !gpio_get_level(s_sda); i++) {
+        gpio_set_level(s_scl, 1); esp_rom_delay_us(5);
+        gpio_set_level(s_scl, 0); esp_rom_delay_us(5);
+    }
+    gpio_set_level(s_sda, 0); esp_rom_delay_us(5);
+    gpio_set_level(s_scl, 1); esp_rom_delay_us(5);
+    gpio_set_level(s_sda, 1); esp_rom_delay_us(10);
+    return gpio_get_level(s_sda) && gpio_get_level(s_scl);
+}
+
 /* THE RECOVERY: the controller's bus reset (its clear: 9 SCL pulses), then - a line still held - the software clear
    (the same pulses from the pins themselves, as the boot clear frees a stuck bus), then the PMIC read. Every wait in it
    is bounded: the driver's clear 50 ms at most, 1 ms each for the lines, the read 20 ms - well inside the 20 s task
@@ -107,6 +130,20 @@ static bool recover_locked(const char *why, bool held, bool by_hand) {
     bool freed = free_within(1000), soft = false;
 #if PT_I2C_PATCHED
     if (!freed && s_bus) { soft = true; i2c_master_bus_pt_soft_clear(s_bus); freed = free_within(1000); }
+#else
+    /* P4/other stock-driver boards: the driver's reset fails with ESP_ERR_INVALID_STATE once its internal
+     * state machine is poisoned, and from then on EVERY transaction returns INVALID_STATE - even though the
+     * physical SDA/SCL are high. The old guard only did the GPIO clock-out when lines_low() was true, so a
+     * poisoned-but-idle bus (SCL high, INVALID_STATE, PMIC read FAILED) was never reset and stayed dead forever:
+     * touch/PMIC/codec all unreadable. Fix: when the driver's reset failed OR the bus is still not free, always
+     * clock out from the GPIOs and re-reset - regardless of the physical line level. */
+    if (s_bus && (e != ESP_OK || !freed)) {
+        soft = true;
+        soft_clear_locked();           /* harmless when the lines are already high (it returns at once) */
+        freed = free_within(1000);
+        e = i2c_master_bus_reset(s_bus);   /* re-arm the driver state machine, not just the physical pins */
+        freed = free_within(1000);
+    }
 #endif
     const int sda1 = line(s_sda), scl1 = line(s_scl);
     const int pmic = freed ? pmic_read() : -1;

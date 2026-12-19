@@ -6,6 +6,8 @@ __pycache__/
 sim/lvgl
 sim/build/
 sim/fishsim
+# local SDL3 framework/pkg-config installed by sim/install-sdl3-local.sh
+sim/local/
 model/runw
 firmware/ref/
 model/runq4
@@ -18,8 +20,10 @@ firmware/dependencies.lock
 firmware/managed_components/
 firmware/build_qemu/
 
-# browser installer output (tools/make_installer.py) - upload this folder
+# browser installer output (tools/make_installer.py) - upload these folders, never commit
 installer/dist/
+installer/dist-*/
+installer/dist.bak-*/
 firmware/host_test/audio_host
 
 # the OTA signing key (tools/ota_key.sh) - never committed
@@ -39,6 +43,8 @@ tools/boards.local.sh
 sim/build-square/
 sim/fishsim-square
 sim/build-arm*/
+sim/build-*/
+sim/fishsim-*
 
 # VSCode 本地设置（插件自动生成，不入库）
 .vscode/

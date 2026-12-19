@@ -44,7 +44,11 @@ if(CONFIG_POCKET_TANK_ROUND)
 endif()
 # the frame in the panel's byte order on every board (2026-10-23, render.h PT_FB_SWAP): the SPI DMA
 # sends it straight from PSRAM on the flush task; the sim builds without it (its pixel tests)
-if(NOT CONFIG_POCKET_TANK_P4)   # (the big screens: the PPA turns a frame in the chip's own byte order)
+# The big P4 screens (JD9365/ST7262 via PPA) keep the chip's own byte order, but the
+# P4-LCD-3.5 is an SPI ST7796 like the small boards: its DMA wants the frame in the
+# panel's wire order (high byte first). Without PT_FB_SWAP its red/blue channels swap
+# (blue tank -> orange). So swap on every board EXCEPT the big P4 PPA screens.
+if(NOT CONFIG_POCKET_TANK_P4 OR CONFIG_POCKET_TANK_P4_LCD35)
     target_compile_definitions(${COMPONENT_LIB} PUBLIC PT_FB_SWAP=1)
 endif()
 if(CONFIG_POCKET_TANK_WATCH)   # the watch's 410 x 502 portrait tank
@@ -53,7 +57,7 @@ endif()
 if(CONFIG_POCKET_TANK_SQUARE)  # the square's 480 x 480 tank
     target_compile_definitions(${COMPONENT_LIB} PUBLIC TANK_SQUARE)
 endif()
-if(CONFIG_POCKET_TANK_P4)      # the P4 home tank's 640 x 400 world
+if(CONFIG_POCKET_TANK_P4 AND NOT CONFIG_POCKET_TANK_P4_LCD35)  # the P4 home tank's 640 x 400 world
     target_compile_definitions(${COMPONENT_LIB} PUBLIC TANK_P4)
 endif()
 if(CONFIG_POCKET_TANK_TAB5)    # the small home tank (M5Stack Tab5): the same world, 720 tall - and its own hardware (TANK_TAB5_HW: the
@@ -64,6 +68,9 @@ if(CONFIG_POCKET_TANK_P4_LCD7) # BETA (2026-11-22): the Waveshare 7 inch - the T
 endif()
 if(CONFIG_POCKET_TANK_P4_LCD8) # BETA (2026-11-22): the Waveshare 8 inch - the 10.1's world and board, its own panel table
     target_compile_definitions(${COMPONENT_LIB} PUBLIC TANK_P4_LCD8 TANK_P4_BETA)
+endif()
+if(CONFIG_POCKET_TANK_P4_LCD35) # the 3.5 inch SPI board: a 480x320 landscape tank, not the DSI P4's 1280x800 world
+    target_compile_definitions(${COMPONENT_LIB} PUBLIC TANK_P4_LCD35)
 endif()
 
 # the code-drawn icons (0.4.4): plain IEEE floats - not the component's -ffast-math, no fused multiply-adds - so a board

@@ -15,8 +15,13 @@ BOARDS = [
     ("round175c", "Waveshare ESP32-S3-Touch-AMOLED-1.75C", "sdkconfig.round"),
     ("watch206",  "Waveshare ESP32-S3-Touch-AMOLED-2.06",  "sdkconfig.watch"),
     ("square216", "Waveshare ESP32-S3-Touch-AMOLED-2.16",  "sdkconfig.square"),
+    ("p4lcd35",   "Waveshare ESP32-P4-WIFI6-Touch-LCD-3.5", "sdkconfig.p4lcd35"),
 ]
 IDS = [b[0] for b in BOARDS]
+# The ESP32-P4 boards (0.5.0, p4-35): a different chip family for ESP Web Tools
+# and a different ESP-IDF (5.5.7), so the S3's patched-I2C release check does
+# not apply to them (check_release_image).
+P4_BOARDS = {b[0] for b in BOARDS if b[0].startswith("p4")}
 MAGIC = b"PTBOARD\0"
 MARKER_OFFSET = 0x120          # the image header (24) + the first segment's header (8) + esp_app_desc_t (256)
 
@@ -65,11 +70,13 @@ def name_of(board):
 # pt_i2c_patched_marker, logged at boot by i2c_guard.c) is required; the fault command's log lines ("i2cfault:") refuse.
 I2C_PATCHED_MARK = b"PT-I2C-PATCHED-5.4.1"
 I2C_FAULT_MARK = b"i2cfault:"
-def check_release_image(path):
-    """exits unless the app image is fit to ship: the patched I2C driver in, the bench's fault command out"""
+def check_release_image(path, board=None):
+    """exits unless the app image is fit to ship: the patched I2C driver in, the bench's fault command out.
+    The ESP32-P4 boards build on ESP-IDF 5.5.7 and use its stock RISC-V I2C driver - the S3's
+    5.4.1 patch marker is neither expected nor available there, so only the bench check applies."""
     with open(path, "rb") as f:
         data = f.read()
     if I2C_FAULT_MARK in data:
         sys.exit(f"{path}: a BENCH build (the i2cfault command is in it: -DPT_I2C_FAULT=1) - never a release image")
-    if I2C_PATCHED_MARK not in data:
+    if board not in P4_BOARDS and I2C_PATCHED_MARK not in data:
         sys.exit(f"{path}: no patched I2C driver in it (built with -DPT_I2C_STOCK=1, or not on ESP-IDF 5.4.1) - never a release image")

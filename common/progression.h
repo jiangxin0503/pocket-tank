@@ -538,7 +538,7 @@ bool progression_lock(tank_t *t, int item, bool on);
 #define SD_PRICE_FRY   200
 #define FRY_OFFER_N    3
 #define FRY_OFFER_S    (24 * 3600.0f)
-typedef struct { uint32_t body, accent; bool sold; uint8_t shape, fins, pattern; } fry_offer_t;   /* (0.4, 11-01: its form - genetics in the shop) */
+typedef struct { uint32_t body, accent; bool sold; uint8_t shape, fins, pattern, species; } fry_offer_t;   /* (0.5: species - the three new kinds in the shop) */
 bool  progression_fry_for_sale(const tank_t *t);   /* the first sale's badge is earned */
 int32_t progression_dbg_sale_need(void);                   /* (the selftests) the fry wait's mark: a sale moves it, a swap never (LK-8) */
 void  progression_breed_check(tank_t *t);                   /* (the selftests) a pair whose fish left: undone, its 50 back - as each tick */

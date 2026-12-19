@@ -8,3 +8,14 @@ dependencies:
     version: "^2.0.2"
     rules:
       - if: "target == esp32p4"
+  # the P4 3.5 inch's SPI panel (docs/board-p4-lcd35.md); same component Waveshare's BSP uses
+  espressif/esp_lcd_st7796:
+    version: "^1"
+    rules:
+      - if: "target == esp32p4"
+  # hosted radio stack (P4 home tank / 3.5 radio build): fetched only when the
+  # radio image is configured; pulled transitively by esp_wifi_remote too.
+  espressif/esp_wifi_remote:
+    version: "^1.6"
+    rules:
+      - if: "target == esp32p4"
